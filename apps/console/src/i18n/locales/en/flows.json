@@ -334,8 +334,8 @@
     "subflowMissing": "Subflow not published",
     "noTable": "No table chosen",
     "tableMissing": "Table no longer exists",
-    "survey": "Satisfaction 1-5 · not again for {{days}} days",
-    "surveySample": "Satisfaction 1-5 · {{percent}}% asked · not again for {{days}} days"
+    "survey": "Satisfaction 1–5 · not again for {{days}} days",
+    "surveySample": "Satisfaction 1–5 · {{percent}}% asked · not again for {{days}} days"
   },
   "palette": {
     "title": "Add step",
@@ -519,16 +519,16 @@
       "helpVoice": "The caller presses 1 to 5 (5 = very satisfied). Say in the prompt what the keys mean.",
       "prompt": "Prompt",
       "promptHelpVoice": "For example: “How satisfied are you with our service? Press 1 for very unsatisfied up to 5 for very satisfied.”",
-      "retry": "Prompt when the key is not 1-5 or nothing is pressed (optional)",
-      "timeoutHelpVoice": "Counted from the end of the prompt",
+      "retry": "Prompt when the key is not 1–5 or nothing is pressed (optional)",
       "assign": "Keep the score in",
       "assignHelp": "A number variable; later steps can read it, for example to thank a low score differently",
       "who": "Who is asked",
       "sample": "Share of customers asked (%)",
       "sampleHelp": "The others leave by “Not asked” without a question",
-      "suppress": "Do not ask the same customer again for (days)",
+      "suppress": "Don't ask again for (days)",
       "suppressHelp": "0 = every time; up to {{max}}. A customer is told apart by the linked contact, the caller’s number or the chat",
-      "note": "Every question asked is kept, answered or not. A caller who hides their number is asked every time. A trial run always asks and keeps nothing."
+      "noteChat": "Every question asked is kept, answered or not. A trial run always asks and keeps nothing.",
+      "noteVoice": "Every question asked is kept, answered or not. A caller who hides their number is asked every time. A trial run always asks and keeps nothing."
     }
   },
   "variables": {
@@ -763,7 +763,7 @@
       "callRefused": "The endpoint is off or removed, so the call fails at once",
       "waitLimitOverflow": "After {{count}} s takes “Waited too long”",
       "survey": "Score {{score}} would be kept",
-      "surveyNone": "No answer would be kept"
+      "surveyNone": "Would be kept as not answered"
     },
     "reason": {
       "NODE_MISSING": "next step not found",
