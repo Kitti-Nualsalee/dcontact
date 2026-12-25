@@ -1495,3 +1495,96 @@ button.flow-sim-step:focus-visible {
 .flows-automation-hint {
   white-space: nowrap;
 }
+
+/* #1372 6f data tables: details, columns and a grid of rows, with a footer that stays in reach */
+.flow-table-editor {
+  padding-bottom: var(--dc-space-10);
+}
+
+.flow-table-part {
+  display: grid;
+  gap: var(--dc-space-3);
+  padding-block: var(--dc-space-4);
+  border-top: 1px solid var(--dc-border-subtle);
+}
+
+.flow-table-part > h2 {
+  margin: 0;
+  font-size: var(--dc-text-lg);
+}
+
+.flow-table-part > p {
+  margin: 0;
+}
+
+.flow-table-column {
+  grid-template-columns: minmax(10rem, 1fr) minmax(10rem, 1fr) minmax(8rem, 12rem) auto;
+  align-items: start;
+}
+
+.flows-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dc-space-2);
+}
+
+.flow-data-grid-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--dc-border-subtle);
+  border-radius: var(--dc-radius-md);
+}
+
+.flow-data-grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--dc-text-sm);
+}
+
+.flow-data-grid th,
+.flow-data-grid td {
+  padding: var(--dc-space-1) var(--dc-space-2);
+  border-bottom: 1px solid var(--dc-border-subtle);
+  text-align: start;
+  vertical-align: top;
+}
+
+.flow-data-grid thead th {
+  position: sticky;
+  top: 0;
+  background: var(--dc-surface-raised);
+  font-weight: var(--dc-weight-medium);
+  white-space: nowrap;
+}
+
+.flow-data-grid td {
+  min-width: 9rem;
+}
+
+.flow-data-grid tbody th {
+  color: var(--dc-text-muted);
+  font-weight: var(--dc-weight-regular);
+}
+
+.flow-table-footer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--dc-space-2);
+  padding: var(--dc-space-3) 0;
+  border-top: 1px solid var(--dc-border-subtle);
+  background: var(--dc-surface-page);
+}
+
+.flow-table-problems {
+  flex: 1 1 16rem;
+}
+
+@media (max-width: 720px) {
+  .flow-table-column {
+    grid-template-columns: 1fr;
+  }
+}

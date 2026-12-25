@@ -24,6 +24,7 @@ import {
 import { FlowApiError, type BusinessHoursSchedule, type FlowApi } from './api.js';
 import { nodeName, portLabel, type FlowT } from './labels.js';
 import { findNode } from './model.js';
+import { dataTableOf } from '@d-contact/flow-engine';
 import type { OptionsState } from './properties.js';
 import { usePromptLibrary } from './prompt-library.js';
 import {
@@ -415,6 +416,29 @@ export function SimulatorPanel({
     if (unreachable) {
       setStartProblem(t('sim.subflowLoadFailed'));
       return;
+    }
+    // #1372 6f the tables the flow and its subflows look up, as saved now; one that is gone fails its step
+    const tableIds = linked?.references.dataTableIds ?? [];
+    if (tableIds.length) {
+      setLinking(true);
+      const tables = await Promise.all(
+        tableIds.map((tableId) =>
+          api.dataTables.detail(tableId).then(
+            (table) => [tableId.toLowerCase(), dataTableOf(table)] as const,
+            (error) => {
+              if (!(error instanceof FlowApiError && error.status === 404)) unreachable = true;
+              return null;
+            },
+          ),
+        ),
+      ).finally(() => setLinking(false));
+      if (unreachable) {
+        setStartProblem(t('sim.tablesLoadFailed'));
+        return;
+      }
+      settings.dataTables = Object.fromEntries(
+        tables.filter((entry): entry is NonNullable<typeof entry> => entry !== null),
+      );
     }
     const result = simStart(document, settings, schedules.list, voice ? '' : firstMessage, linked);
     if (!result.ok) {

@@ -133,7 +133,8 @@
     "wfmSchedule": "ตารางกะ",
     "inboundBlock": "กฎบล็อกสายเข้า",
     "automationEndpoint": "ปลายทางของบอตและ API",
-    "automationBot": "บอต"
+    "automationBot": "บอต",
+    "dataTable": "ตารางข้อมูล"
   },
   "fields": {
     "other": "มีการเปลี่ยนค่าอื่น",
@@ -226,7 +227,9 @@
     "redact": "ข้อมูลที่ปิดบังก่อนส่ง",
     "monthlySessionLimit": "จำนวนการสนทนาต่อเดือน",
     "urlTemplate": "URL template ของ CRM",
-    "openOn": "เวลาที่ D-Phone เปิด CRM"
+    "openOn": "เวลาที่ D-Phone เปิด CRM",
+    "columns": "คอลัมน์",
+    "rowCount": "จำนวนแถว"
   },
   "moreFailed": "โหลดรายการเก่าไม่สำเร็จ กดอีกครั้งเพื่อลองใหม่",
   "valueLabels": {

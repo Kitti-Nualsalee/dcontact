@@ -592,6 +592,16 @@ function NodeSettings({
           update={update}
         />
       );
+    case 'LOOKUP':
+      return (
+        <LookupSettings
+          node={node}
+          variables={variables}
+          tables={options?.dataTables}
+          readOnly={readOnly}
+          update={update}
+        />
+      );
     case 'API':
       return (
         <ApiSettings
@@ -1485,6 +1495,177 @@ function SubflowSettings({
           <p className="flows-muted">{t('settings.subflow.note')}</p>
         </>
       ) : null}
+    </Group>
+  );
+}
+
+/**
+ * #1372 6f which table, which value is the key, and which columns go into which variables. A column fills only a
+ * variable of its type; a row found without a value in a column leaves the variable as it was.
+ */
+function LookupSettings({
+  node,
+  variables,
+  tables,
+  readOnly,
+  update,
+}: {
+  node: Extract<FlowStepNode, { type: 'LOOKUP' }>;
+  variables: FlowDocumentV1['variables'];
+  tables: FlowOptions['dataTables'];
+  readOnly: boolean;
+  update: (node: FlowStepNode) => void;
+}) {
+  const { t } = useTranslation('flows');
+  const config = node.config;
+  const chosen = tables?.find((table) => table.id === config.tableId.toLowerCase());
+  const assign = config.assign ?? [];
+  const set = (next: Partial<typeof config>) => update({ ...node, config: { ...config, ...next } });
+  const label = (key: string) => {
+    const variable = variables.find((item) => item.key === key);
+    return variable?.label ? `${variable.label} (${key})` : key;
+  };
+  const typeName = (type: string) => t(`variables.type_${type}` as never);
+  const fromVar = 'var' in config.key;
+  const keyVar = 'var' in config.key ? config.key.var : '';
+  return (
+    <Group title={t('settings.lookup.title')}>
+      <p className="flows-muted">{t('settings.lookup.help')}</p>
+      <Select
+        label={t('settings.lookup.table')}
+        placeholder={t('settings.pick')}
+        selectedKey={config.tableId ? config.tableId.toLowerCase() : null}
+        isDisabled={readOnly || tables === undefined}
+        isRequired
+        isInvalid={tables !== undefined && !chosen}
+        errorMessage={t(config.tableId ? 'settings.lookup.missing' : 'settings.lookup.pickOne')}
+        description={
+          tables === undefined
+            ? t('settings.lookup.loading')
+            : tables.length
+              ? undefined
+              : t('settings.lookup.none')
+        }
+        onSelectionChange={(key) =>
+          // the columns belong to the table picked: a new one starts with nothing kept
+          set({ tableId: String(key), assign: [] })
+        }
+        options={[
+          ...(tables ?? []).map((table) => ({ id: table.id, label: table.name })),
+          ...(config.tableId && !chosen
+            ? [{ id: config.tableId.toLowerCase(), label: t('settings.lookup.unknown') }]
+            : []),
+        ]}
+      />
+      <Select
+        label={t('settings.lookup.keySource')}
+        selectedKey={fromVar ? 'var' : 'value'}
+        isDisabled={readOnly}
+        onSelectionChange={(key) => set({ key: key === 'var' ? { var: '' } : { value: '' } })}
+        options={[
+          { id: 'var', label: t('settings.lookup.keyVar') },
+          { id: 'value', label: t('settings.lookup.keyValue') },
+        ]}
+      />
+      {'var' in config.key ? (
+        <Select
+          label={t('settings.lookup.keyVariable')}
+          placeholder={t('settings.pick')}
+          description={t('settings.lookup.keyHelp')}
+          selectedKey={keyVar || null}
+          isDisabled={readOnly}
+          isRequired
+          isInvalid={!keyVar || !variables.some((variable) => variable.key === keyVar)}
+          errorMessage={t('settings.lookup.keyMissing')}
+          onSelectionChange={(key) => set({ key: { var: String(key) } })}
+          options={[
+            ...variables.map((variable) => ({ id: variable.key, label: label(variable.key) })),
+            ...(keyVar && !variables.some((variable) => variable.key === keyVar)
+              ? [{ id: keyVar, label: label(keyVar) }]
+              : []),
+          ]}
+        />
+      ) : (
+        <TextField
+          label={t('settings.lookup.keyFixed')}
+          description={t('settings.lookup.keyHelp')}
+          value={config.key.value === null ? '' : String(config.key.value)}
+          isReadOnly={readOnly}
+          onChange={(text) => set({ key: { value: text } })}
+        />
+      )}
+      {chosen ? (
+        <>
+          <h4 className="flow-settings-heading">{t('settings.lookup.columns')}</h4>
+          {chosen.columns.length === 0 ? (
+            <p className="flows-muted">{t('settings.lookup.noColumns')}</p>
+          ) : null}
+          {chosen.columns.map((column) => {
+            const current = assign.find((item) => item.column === column.key)?.var;
+            // two columns never fill the same variable
+            const taken = new Set(
+              assign.filter((item) => item.column !== column.key).map((item) => item.var),
+            );
+            const fitting = variables.filter(
+              (variable) => variable.type === column.type && !taken.has(variable.key),
+            );
+            const kept = current
+              ? variables.find((variable) => variable.key === current)
+              : undefined;
+            const error = !current
+              ? undefined
+              : !kept
+                ? t('settings.identify.missing', { name: current })
+                : kept.type !== column.type
+                  ? t('settings.identify.wrongType', {
+                      name: current,
+                      type: typeName(column.type),
+                    })
+                  : undefined;
+            return (
+              <Select
+                key={column.key}
+                label={column.label ? `${column.label} (${column.key})` : column.key}
+                description={
+                  fitting.length || current
+                    ? t('settings.lookup.columnHelp', { type: typeName(column.type) })
+                    : t('settings.identify.noVariable', { type: typeName(column.type) })
+                }
+                selectedKey={current ?? NONE}
+                isDisabled={readOnly}
+                isInvalid={error !== undefined}
+                errorMessage={error}
+                onSelectionChange={(key) => {
+                  const rest = assign.filter((item) => item.column !== column.key);
+                  const next =
+                    key === NONE || key === null
+                      ? rest
+                      : [...rest, { column: column.key, var: String(key) }];
+                  // kept in the order of the table's columns
+                  const order = chosen.columns.map((item) => item.key);
+                  next.sort((a, b) => order.indexOf(a.column) - order.indexOf(b.column));
+                  set({ assign: next });
+                }}
+                options={[
+                  { id: NONE, label: t('settings.lookup.notKept') },
+                  ...fitting.map((variable) => ({ id: variable.key, label: label(variable.key) })),
+                  ...(current && !fitting.some((variable) => variable.key === current)
+                    ? [{ id: current, label: label(current) }]
+                    : []),
+                ]}
+              />
+            );
+          })}
+          {assign
+            .filter((item) => !chosen.columns.some((column) => column.key === item.column))
+            .map((item) => (
+              <p key={item.column} className="flows-error-text" role="alert">
+                {t('settings.lookup.columnGone', { column: item.column, name: item.var })}
+              </p>
+            ))}
+        </>
+      ) : null}
+      <p className="flows-muted">{t('settings.lookup.note')}</p>
     </Group>
   );
 }

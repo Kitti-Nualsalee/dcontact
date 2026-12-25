@@ -1,7 +1,7 @@
 /** #1201, #1214: what every flow host loads for the engine, whatever the channel (ADR-042). */
 import { Prisma } from '@d-contact/db';
 import {
-  dataTableKey,
+  dataTableOf,
   type BusinessClosure,
   type BusinessHoursSchedule,
   type DataTableColumn,
@@ -59,17 +59,6 @@ export async function loadFlowBusinessHours(
       closures: closuresForEvaluation(row.closureSet?.closures ?? []),
     };
   return schedules;
-}
-
-/** #1372 6f a stored data table as the engine reads it: each row by the key a LOOKUP compares */
-export function dataTableOf(row: {
-  columns: DataTableColumn[];
-  rows: FlowScalar[][];
-}): FlowDataTable {
-  return {
-    columns: row.columns,
-    rows: Object.fromEntries(row.rows.map(([key, ...values]) => [dataTableKey(key), values])),
-  };
 }
 
 /**

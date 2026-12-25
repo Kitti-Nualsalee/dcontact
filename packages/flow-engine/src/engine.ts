@@ -224,6 +224,17 @@ export interface FlowDataTable {
   readonly rows: Readonly<Record<string, readonly FlowScalar[]>>;
 }
 
+/** #1372 6f a stored table ([key, value...] rows) as the engine reads it: each row by the key a LOOKUP compares */
+export function dataTableOf(table: {
+  columns: readonly DataTableColumn[];
+  rows: readonly (readonly FlowScalar[])[];
+}): FlowDataTable {
+  return {
+    columns: table.columns,
+    rows: Object.fromEntries(table.rows.map(([key, ...values]) => [dataTableKey(key), values])),
+  };
+}
+
 /** Values the host loads before calling the engine; the engine never fetches anything. */
 export interface FlowEnvironment {
   readonly now: Date;

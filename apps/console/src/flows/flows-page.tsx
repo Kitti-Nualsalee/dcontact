@@ -32,6 +32,7 @@ import { FlowEditor, type LeaveGuard } from './editor.js';
 import { ENTRY_CHIP, errorText, formatTime } from './labels.js';
 import { PromptsPage } from './prompts-page.js';
 import { AutomationPage } from './automation-page.js';
+import { DataTablesPage } from './data-tables-page.js';
 import { ImportFlowDialog } from './transfer-dialogs.js';
 import './flows.css';
 
@@ -39,7 +40,7 @@ type ShellProps = Omit<
   ConsoleShellProps,
   'appId' | 'pageId' | 'onPageSelect' | 'children' | 'hideSubNav'
 >;
-const SECTIONS = ['flows', 'entries', 'prompts', 'automation'] as const;
+const SECTIONS = ['flows', 'entries', 'prompts', 'data-tables', 'automation'] as const;
 export type FlowsSection = (typeof SECTIONS)[number];
 
 interface FlowsLocation {
@@ -161,7 +162,13 @@ function FlowsSectionContent({
                 go({ section, flowId: null });
               }}
             >
-              {t(section === 'flows' ? 'list.title' : `${section}.title`)}
+              {t(
+                section === 'flows'
+                  ? 'list.title'
+                  : section === 'data-tables'
+                    ? 'dataTables.title'
+                    : `${section}.title`,
+              )}
             </a>
           ))}
         </nav>
@@ -170,6 +177,12 @@ function FlowsSectionContent({
         <EntriesPage api={api} onOpenFlow={(flowId) => go({ section: 'flows', flowId })} />
       ) : location.section === 'automation' ? (
         <AutomationPage api={api.automation} />
+      ) : location.section === 'data-tables' ? (
+        <DataTablesPage
+          api={api.dataTables}
+          flowHref={(flowId) => flowsHref({ section: 'flows', flowId })}
+          onOpenFlow={(flowId) => go({ section: 'flows', flowId })}
+        />
       ) : location.section === 'prompts' ? (
         <PromptsPage
           api={api.prompts}

@@ -92,6 +92,8 @@ export function nodeSummary(
   promptName: (id: string) => string = () => '',
   /** #1372 6e the name of a published subflow by id; '' when it is not one */
   subflowName: (id: string) => string = () => '',
+  /** #1372 6f the name of a data table by id; '' when there is none */
+  tableName: (id: string) => string = () => '',
 ): string {
   switch (node.type) {
     case 'TRIGGER':
@@ -137,6 +139,9 @@ export function nodeSummary(
       const count = node.config.assign?.length ?? 0;
       return count ? t('nodeSummary.identify', { count }) : t('nodeSummary.identifyOnly');
     }
+    case 'LOOKUP':
+      if (!node.config.tableId) return t('nodeSummary.noTable');
+      return tableName(node.config.tableId) || t('nodeSummary.tableMissing');
     case 'CALLBACK':
       return node.config.queueId ? '' : t('nodeSummary.noQueue');
     case 'VOICEMAIL':

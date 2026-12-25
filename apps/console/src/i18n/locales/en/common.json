@@ -124,6 +124,7 @@
         "flows": "Flows",
         "entries": "Entry points",
         "prompts": "Voice prompts",
+        "dataTables": "Data tables",
         "automation": "Bots and endpoints"
       }
     }

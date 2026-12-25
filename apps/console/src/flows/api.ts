@@ -6,6 +6,7 @@
  * - a failed publish carries the diagnostics that blocked it
  */
 import type {
+  DataTableColumn,
   FlowDiagnostic,
   FlowDocumentV1,
   FlowFamily,
@@ -15,6 +16,7 @@ import type {
 
 import { createVoicePromptApi, type VoicePromptApi } from './prompts-api.js';
 import { createAutomationApi, type AutomationApi } from './automation-api.js';
+import { createDataTableApi, type DataTableApi } from './data-tables-api.js';
 import type { CompiledSubflowContract, SimulatorScript } from '@d-contact/flow-engine';
 
 export type FlowEntryKind = 'WEBCHAT_WIDGET' | 'LINE_CHANNEL' | 'VOICE_DESTINATION';
@@ -86,6 +88,8 @@ export interface FlowOptions {
   connections?: { id: string; name: string; enabled: boolean }[];
   /** #1372 6e published subflows a SUBFLOW step can call, with what each takes and gives back */
   subflows?: FlowSubflowOption[];
+  /** #1372 6f tables a LOOKUP step can read, with their columns */
+  dataTables?: { id: string; name: string; columns: DataTableColumn[] }[];
 }
 
 export interface FlowSubflowOption {
@@ -215,6 +219,8 @@ export interface FlowApi {
   prompts: VoicePromptApi;
   /** #1331 */
   automation: AutomationApi;
+  /** #1372 6f */
+  dataTables: DataTableApi;
 }
 
 export function createFlowApi(input: {
@@ -282,5 +288,6 @@ export function createFlowApi(input: {
     saveBusinessHours: (scheduleId, body) => call('PUT', `/business-hours/${id(scheduleId)}`, body),
     prompts: createVoicePromptApi(send),
     automation: createAutomationApi(send),
+    dataTables: createDataTableApi(send),
   };
 }
