@@ -167,6 +167,8 @@ import { FlowAuthoring } from './flow-authoring.js';
 import { createChatFlowHost } from './flow-chat-wiring.js';
 import { FlowAutomation } from './flow-automation.js';
 import { FLOW_AUTOMATION, FlowAutomationController } from './flow-automation-api.js';
+import { FLOW_DATA_TABLES, FlowDataTablesController } from './flow-data-tables-api.js';
+import { FlowDataTables } from './flow-data-tables.js';
 import { FlowOutboundWorker } from './flow-outbound-worker.js';
 import { FlowCallbacks, flowReplyUrl, parseCallbackBaseUrl } from './flow-callbacks.js';
 import { deliverFlowAnswerTo } from './flow-voice-answers.js';
@@ -1091,6 +1093,7 @@ class WorkspaceSessionController {
           VoicePromptsController,
           FlowAutomationController,
           FlowCallbacksController,
+          FlowDataTablesController,
         ]
       : []),
     ...(wfmSchedulingEnabled ? [WfmController] : []),
@@ -1227,6 +1230,7 @@ class WorkspaceSessionController {
     ...(flowsEnabled
       ? [
           { provide: VOICE_PROMPTS, useValue: new VoicePrompts(prisma, configuredPromptStorage()) },
+          { provide: FLOW_DATA_TABLES, useValue: new FlowDataTables(prisma) },
           {
             provide: FLOW_AUTOMATION,
             useValue: new FlowAutomation(prisma, flowAutomationBox, {

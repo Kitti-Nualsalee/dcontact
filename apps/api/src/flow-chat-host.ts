@@ -43,6 +43,7 @@ import {
   automationRestricted,
   completeChatInFlow,
   isWebchatQueueStaffed,
+  loadDataTables,
   loadFlowBusinessHours,
   loadFlowCustomer,
   routeChatFromFlow,
@@ -329,7 +330,9 @@ export class FlowChatHost {
     const customer = compiled.references.identifiesCustomer
       ? { customer: await loadFlowCustomer(tx, tenantId, interactionId) }
       : {};
-    return { now, businessHours, queueStatus, ...customer };
+    // #1372 6f the tables the flow and its subflows look up
+    const dataTables = await loadDataTables(tx, tenantId, compiled.references.dataTableIds);
+    return { now, businessHours, queueStatus, ...customer, ...(dataTables ? { dataTables } : {}) };
   }
 
   /**

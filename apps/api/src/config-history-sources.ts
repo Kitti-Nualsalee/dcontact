@@ -91,6 +91,7 @@ export const CONFIG_OBJECTS = {
   flow: ['flows', 'name'],
   automationEndpoint: ['flow_connections', 'name'],
   automationBot: ['automation_participants', 'name'],
+  dataTable: ['flow_data_tables', 'name'],
   embedOrigin: ['tenant_embed_origins', 'origin'],
   menuPins: null,
   qmForm: ['qm_forms', 'name'],
@@ -513,6 +514,25 @@ export const CONFIG_AUDIT_SOURCES: readonly AuditSource[] = [
       monthlySessionLimit: 'value',
       enabled: 'value',
     },
+  },
+  {
+    // #1372 6f data tables flows look up; their rows are never audited, only how many there are
+    id: 'dataTables',
+    module: 'flows',
+    table: 'flow_data_table_audit_events',
+    at: 'a.occurred_at',
+    actor: 'a.actor_user_id',
+    where: `NOT (a.action = 'UPDATED' AND a.before IS NOT DISTINCT FROM a.after)`,
+    actions: {
+      CREATED: ['created', 'dataTable'],
+      UPDATED: ['updated', 'dataTable'],
+      DELETED: ['deleted', 'dataTable'],
+    },
+    objectId: 'a.table_id::text',
+    name: snapshotName('name'),
+    before: 'a.before',
+    after: 'a.after',
+    fields: { name: 'value', description: 'name', columns: 'name', rowCount: 'value' },
   },
   {
     id: 'embedOrigins',

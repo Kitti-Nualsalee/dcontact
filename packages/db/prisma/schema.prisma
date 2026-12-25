@@ -8874,6 +8874,41 @@ model AutomationAuditEvent {
   @@map("automation_audit_events")
 }
 
+/// #1372 6f a table a tenant keeps for flows to look up by key; rows kept whole in `rows`
+model FlowDataTable {
+  tenantId        String   @map("tenant_id") @db.Uuid
+  id              String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name            String
+  description     String   @default("")
+  columns         Json     @default("[]")
+  rows            Json     @default("[]")
+  rowCount        Int      @default(0) @map("row_count")
+  revision        Int      @default(1)
+  createdByUserId String   @map("created_by_user_id") @db.Uuid
+  updatedByUserId String   @map("updated_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@id([tenantId, id])
+  @@map("flow_data_tables")
+}
+
+/// #1372 6f who changed a data table; never its rows
+model FlowDataTableAuditEvent {
+  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  tableId       String   @map("table_id") @db.Uuid
+  actorUserId   String   @map("actor_user_id") @db.Uuid
+  action        String
+  before        Json?
+  after         Json?
+  correlationId String   @map("correlation_id")
+  occurredAt    DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+
+  @@index([tenantId, occurredAt(sort: Desc)], map: "flow_data_table_audit_events_tenant_idx")
+  @@map("flow_data_table_audit_events")
+}
+
 /// #1340 (B1) the CRM page D-Phone desktop opens for a call; no row or an empty template = off
 model TenantCrmUrlSetting {
   tenantId        String   @id @map("tenant_id") @db.Uuid
