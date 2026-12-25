@@ -37,6 +37,7 @@ const hostPage = (origin: string) => `<!doctype html>
 <html lang="th"><head><meta charset="utf-8"><title>CRM</title></head>
 <body>
 <h1>CRM test</h1>
+<label>Note <textarea id="crm-note"></textarea></label>
 <iframe id="dphone" title="dphone" src="${DPHONE}/dphone/embed?tenant=demo"
   allow="microphone; autoplay" style="width:380px;height:720px;border:0"></iframe>
 <script>
@@ -134,6 +135,7 @@ export async function setup(
     interactionId: undefined as string | undefined,
     /** #1359 why the dialled call never connected; undefined = the server does not know the call */
     dialOutcome: undefined as string | undefined,
+    dialOutcomeDelayMs: 0,
     authorization: new Set<string>(),
     sendWorkspaceEvent: undefined as ((event: unknown) => void) | undefined,
     /** #1340 a lease of this Agent that lapsed while its work kept it (a place that stopped heartbeating) */
@@ -381,10 +383,12 @@ export async function setup(
         },
       });
     }
-    if (path.endsWith('/dial-outcome'))
+    if (path.endsWith('/dial-outcome')) {
+      await new Promise((resolve) => setTimeout(resolve, server.dialOutcomeDelayMs));
       return server.dialOutcome
         ? route.fulfill({ json: { outcome: server.dialOutcome } })
         : route.fulfill({ status: 404, json: { code: 'NOT_FOUND' } });
+    }
     if (path === '/api/v1/workspace/agent/click-to-call') {
       const body = request.postDataJSON() as { requestId: string; number: string };
       server.clickToCalls.push({ headers, body });

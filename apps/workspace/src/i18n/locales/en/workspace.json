@@ -157,6 +157,7 @@
     "eyebrow": "WORK SESSION",
     "chip": {
       "held": "Working here",
+      "away": "Connection lost, no new work yet",
       "standby": "View only"
     },
     "errorTitle": "Could not check where you work",

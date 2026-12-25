@@ -267,6 +267,8 @@ export interface WorkSessionClientOptions {
   api: WorkSessionApi;
   /** has a call/work in hand here — must not assume the lease expires by itself meanwhile (the server does not release the lease while there is work) */
   busy?: () => boolean;
+  /** true from the moment an idle lease is past its age without word from the server, until there is word again */
+  onAway?: (away: boolean) => void;
   now?: () => number;
   timers?: WorkSessionTimers;
   /** retry interval when talking to the server fails, and interval for re-checking the holder during standby */
@@ -317,6 +319,7 @@ export class WorkSessionClient {
   private retryTimer?: unknown;
   private socket?: WorkSessionSocketSender;
   private expiresAt = 0;
+  private away = false;
   private autoAcquire = false;
   private stopped = false;
   /** counts request generations — an answer arriving after the state has changed is dropped */
@@ -490,6 +493,7 @@ export class WorkSessionClient {
     if (event.type === 'lease.active') {
       const expiresAt = Date.parse(event.expiresAt);
       if (Number.isFinite(expiresAt)) this.expiresAt = expiresAt;
+      this.setAway(this.pastAge());
       return true;
     }
     this.lose(event.type === 'lease.expired' ? 'expired' : event.reason);
@@ -578,7 +582,18 @@ export class WorkSessionClient {
       this.lose('expired');
       return;
     }
+    this.setAway(this.pastAge());
     this.socket?.send({ type: 'lease:heartbeat', leaseId });
+  }
+
+  private pastAge(): boolean {
+    return this.now() >= this.expiresAt && !this.options.busy?.();
+  }
+
+  private setAway(away: boolean): void {
+    if (this.away === away) return;
+    this.away = away;
+    this.options.onAway?.(away);
   }
 
   /** lost the lease: stop taking new work immediately, then read the current holder to show the move page */
@@ -610,6 +625,7 @@ export class WorkSessionClient {
   private transition(next: WorkSessionState): number {
     this.clearTimers();
     this.generation += 1;
+    this.setAway(false);
     this.state = next;
     for (const listener of this.listeners) listener(next);
     return this.generation;

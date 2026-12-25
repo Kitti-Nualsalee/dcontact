@@ -370,8 +370,7 @@ test('#1340: an idle lease that runs out while the socket cannot come back is no
   server.socket = 'down';
   await drop(server);
   // past the 4 s TTL: the server may still take it back, so the page waits a minute more
-  await a.waitForTimeout(6_000);
-  await expect(owner(a)).toHaveText(th('workspace:lease.chip.held'));
+  await expect(owner(a)).toHaveText(th('workspace:lease.chip.away'), { timeout: 10_000 });
   await a.clock.fastForward(65_000);
   await expect(a.getByText(th('workspace:lease.loss.expired'))).toBeVisible({ timeout: 10_000 });
   await expect(owner(a)).toHaveText(th('workspace:lease.chip.standby'));

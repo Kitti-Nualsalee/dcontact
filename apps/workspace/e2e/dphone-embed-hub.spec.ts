@@ -242,6 +242,35 @@ test('#1359 hub on: the next queue call arrives with the end of the dial: the ho
   await expect(frame.getByRole('region', { name: th('dphone:embedCall.label') })).toHaveCount(0);
 });
 
+test('#1359 hub on: the reason of a dial that failed never takes the keyboard from the CRM page, and the next call closes it', async ({
+  page,
+}) => {
+  const { server, frame } = await setup(page, {
+    deviceHub: { devices: [DESKTOP], attachedDeviceId: DESKTOP.deviceId },
+  });
+  server.state = 'ASSIGNED';
+  server.dialled = '1991';
+  server.dialOutcome = 'BUSY';
+  server.dialOutcomeDelayMs = 1_200;
+  await signIn(page, frame);
+  const call = frame.getByRole('status', { name: th('dphone:deviceHub.embedCall') });
+  await expect(call).toContainText('1991');
+  const note = page.locator('#crm-note');
+  await note.focus();
+  server.state = 'NONE';
+  const prompt = frame.getByRole('region', { name: th('dphone:embedCall.label') });
+  await expect(prompt).toContainText(th('dphone:dial.notConnected').replace('{{number}}', '1991'));
+  await expect(prompt).toContainText(th('dphone:dial.busy').replace('{{number}}', '1991'));
+  await expect(note).toBeFocused();
+
+  server.interactionId = 'interaction-embed-2';
+  server.dialled = undefined;
+  server.state = 'ASSIGNED';
+  server.sendWorkspaceEvent?.({ type: 'voice_device.changed' });
+  await expect(call).toContainText('081-234-5678');
+  await expect(prompt).toHaveCount(0);
+});
+
 test('#1359 hub on: the prompt gives way to the call, and an unanswered call is said and can be repeated', async ({
   page,
 }) => {

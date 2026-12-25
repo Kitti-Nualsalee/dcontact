@@ -16,7 +16,7 @@ import type {
   DphoneToHostMessage,
   ScreenPopSetting,
 } from '@d-contact/dphone-embed';
-import type { WorkspaceCallEvent } from '../workspace-app.js';
+import type { WorkspaceCallEvent, WorkspaceCallInteraction } from '../workspace-app.js';
 
 export interface EmbedRuntimeDeps {
   apiBaseUrl: string;
@@ -37,7 +37,12 @@ export type PrefillState =
   | { phase: 'prefilled'; request: CallRequestMessage }
   | { phase: 'dialing'; request: CallRequestMessage }
   // #1359: the call that was dialled ended without reaching the customer
-  | { phase: 'unanswered'; request: CallRequestMessage; outcome: DialOutcome }
+  | {
+      phase: 'unanswered';
+      request: CallRequestMessage;
+      interactionId: string;
+      outcome: DialOutcome;
+    }
   | { phase: 'result'; request: CallRequestMessage; result: CallResultMessage };
 
 export class EmbedRuntime {
@@ -53,6 +58,8 @@ export class EmbedRuntime {
   private newestDial: string | undefined;
   /** calls already on screen: a dial made after that is not theirs (the page was reloaded during the call) */
   private readonly shown = new Set<string>();
+  /** calls whose end the Agent was told: the reason that follows only changes the words, if they are still there */
+  private readonly told = new Set<string>();
   /** the call ended before the server's answer to the dial arrived: told after it */
   private endedEarly: DialEndedEvent | undefined;
   private readonly listeners = new Set<(state: PrefillState) => void>();
@@ -184,15 +191,21 @@ export class EmbedRuntime {
       this.deps.enqueueActivity(this.activity(event));
       return;
     }
-    if (event.type === 'dial.ended') {
+    if (event.type === 'dial.over' || event.type === 'dial.ended') {
       const ofThisDial =
         this.prefill.phase === 'dialing' &&
         this.dialled.get(event.interaction.id) === this.prefill.request.requestId;
+      if (event.type === 'dial.over') {
+        if (!ofThisDial) this.unanswered(event.interaction, 'not_connected');
+        return;
+      }
       if (ofThisDial) this.endedEarly = event;
       else this.dialEnded(event);
       return;
     }
     if (event.interaction.clickToCall) this.takenOver(event.interaction.id);
+    // any next call is what the Agent works on now
+    else if (this.prefill.phase === 'unanswered') this.setPrefill({ phase: 'idle' });
     void this.screenPop(event.interaction.id);
   }
 
@@ -224,10 +237,16 @@ export class EmbedRuntime {
       outcome,
     });
     // the next call is what the Agent looks at: the prompt would take the keyboard from its buttons
-    if (outcome !== 'connected' && !superseded) this.unanswered(interaction.caller, outcome);
+    if (outcome === 'connected') return;
+    const { prefill } = this;
+    if (prefill.phase === 'unanswered' && prefill.interactionId === interaction.id)
+      this.setPrefill({ ...prefill, outcome });
+    else if (!this.told.has(interaction.id) && !superseded) this.unanswered(interaction, outcome);
+    this.told.delete(interaction.id);
   }
 
-  private unanswered(number: string | null, outcome: DialOutcome) {
+  private unanswered({ id, caller: number }: WorkspaceCallInteraction, outcome: DialOutcome) {
+    this.told.add(id);
     // a number the host sent meanwhile is what the Agent looks at now
     if (!number || this.prefill.phase === 'prefilled' || this.prefill.phase === 'dialing') return;
     const request: CallRequestMessage = {
@@ -236,7 +255,7 @@ export class EmbedRuntime {
       requestId: this.deps.requestId(),
       number,
     };
-    this.setPrefill({ phase: 'unanswered', request, outcome });
+    this.setPrefill({ phase: 'unanswered', request, interactionId: id, outcome });
   }
 
   private async screenPop(interactionId: string) {

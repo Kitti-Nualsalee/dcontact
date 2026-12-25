@@ -241,6 +241,27 @@ test('a call that ends before the dial is answered is told after `dialing`; an o
   assert.deepEqual(endings(busy.sent), [['h1', 'int-1', 'no_answer']]);
   assert.equal(busy.rt.state.phase, 'idle');
 
+  // the end is said at once; the reason only changes the words, and not after the Agent closed the prompt
+  const said = dialling();
+  said.rt.setLease('lease-1');
+  said.rt.prefillFromHost(call('h1'));
+  await said.rt.dial();
+  said.rt.onCallEvent({ type: 'offered', interaction: live });
+  said.rt.onCallEvent({ type: 'dial.over', interaction: live });
+  assert.equal(said.rt.state.phase === 'unanswered' && said.rt.state.outcome, 'not_connected');
+  assert.deepEqual(endings(said.sent), []);
+  said.rt.onCallEvent({ type: 'dial.ended', interaction: live, outcome: 'busy' });
+  assert.equal(said.rt.state.phase === 'unanswered' && said.rt.state.outcome, 'busy');
+  // the next queue call closes it
+  const queued = { ...live, id: 'int-3', clickToCall: undefined };
+  said.rt.onCallEvent({ type: 'offered', interaction: queued });
+  assert.equal(said.rt.state.phase, 'idle');
+  const closed = { ...live, id: 'int-4' };
+  said.rt.onCallEvent({ type: 'dial.over', interaction: closed });
+  said.rt.cancel();
+  said.rt.onCallEvent({ type: 'dial.ended', interaction: closed, outcome: 'busy' });
+  assert.equal(said.rt.state.phase, 'idle');
+
   // reloaded during the call, and a dial made after that: the call is not given that request
   const later = dialling();
   later.rt.setLease('lease-1');

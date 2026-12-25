@@ -247,6 +247,8 @@ export type WorkspaceCallInteraction = NonNullable<AgentWorkspaceSnapshot['inter
 export type WorkspaceCallEvent =
   | { type: 'offered' | 'answered'; interaction: WorkspaceCallInteraction }
   // #1359: a call the Agent dialled ended; `superseded` = the Agent already has the next call
+  // `dial.over` comes at once, `dial.ended` when the server said why
+  | { type: 'dial.over'; interaction: WorkspaceCallInteraction }
   | {
       type: 'dial.ended';
       interaction: WorkspaceCallInteraction;
@@ -603,6 +605,8 @@ function AgentWorkspace({
   const customerLease = useRef<string | undefined>(undefined);
   const enforced = lease.phase !== 'disabled';
   const leaseHeld = lease.phase === 'held';
+  /** #1359 the server has not been heard for so long that it sends no new work here, though it may take the lease back */
+  const [leaseAway, setLeaseAway] = useState(false);
   // #1340 a lapsed holder with only wrap-ups left is movable: show the move panel even though the wrap-ups count as work in hand
   const lapsedWrapupsHolder =
     (lease.phase === 'standby' || lease.phase === 'takingOver') &&
@@ -933,9 +937,16 @@ function AgentWorkspace({
     if (!ended) return;
     const after = interaction?.id === ended.id ? interaction : undefined;
     if (ended.state === 'ASSIGNED' && !after?.answeredAt) {
+      // said at once, and only the words change when the reason is known: nothing moves under the Agent's hands
+      if (!live) {
+        setUnanswered({ interaction: ended, outcome: 'not_connected' });
+        onCallEventRef.current?.({ type: 'dial.over', interaction: ended });
+      }
       void readDialOutcome(api, ended.id).then((outcome) => {
         const superseded = lastCall.current !== ended.id;
-        if (!superseded) setUnanswered({ interaction: ended, outcome });
+        setUnanswered((shown) =>
+          shown?.interaction.id === ended.id ? { interaction: ended, outcome } : shown,
+        );
         onCallEventRef.current?.({ type: 'dial.ended', interaction: ended, outcome, superseded });
       });
     } else {
@@ -1497,6 +1508,7 @@ function AgentWorkspace({
       surface: workSessionSurface,
       api: workSession,
       busy: () => workInHandRef.current,
+      onAway: setLeaseAway,
       // #1333 a tab behind another window must still renew its lease every 20 seconds
       timers: workerTimers(),
     });
@@ -2644,13 +2656,16 @@ function AgentWorkspace({
   const statusStrip = (
     <div className="aw-status-strip" aria-label={t('status.label')}>
       <span
-        className={'aw-chip ' + (ownsWork ? 'aw-chip-success' : 'aw-chip-neutral')}
+        className={
+          'aw-chip ' +
+          (leaseAway ? 'aw-chip-warning' : ownsWork ? 'aw-chip-success' : 'aw-chip-neutral')
+        }
         role="status"
         aria-label={t('status.owner')}
       >
         {enforced
           ? leaseHeld
-            ? t('lease.chip.held')
+            ? t(leaseAway ? 'lease.chip.away' : 'lease.chip.held')
             : lease.phase === 'idle' || lease.phase === 'checking' || lease.phase === 'acquiring'
               ? t('status.checking')
               : t('lease.chip.standby')
@@ -2676,7 +2691,8 @@ function AgentWorkspace({
       {statusV1 ? null : (
         <span
           className={
-            'aw-chip ' + (availability === 'AVAILABLE' ? 'aw-chip-success' : 'aw-chip-neutral')
+            'aw-chip ' +
+            (availability === 'AVAILABLE' && !leaseAway ? 'aw-chip-success' : 'aw-chip-neutral')
           }
         >
           {availability === 'AVAILABLE' ? t('status.available') : t('status.offline')}
