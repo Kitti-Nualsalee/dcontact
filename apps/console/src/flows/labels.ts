@@ -324,6 +324,7 @@ export function errorText(t: FlowT, error: unknown): string {
     'NOT_FOUND',
     'VALIDATION_FAILED',
     'CONFIG_BUSY',
+    'SUBFLOW_NOT_BINDABLE',
   ];
   return code && known.includes(code) ? t(`error.${code}` as never) : t('error.generic');
 }

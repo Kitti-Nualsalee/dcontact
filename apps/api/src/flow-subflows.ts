@@ -41,6 +41,17 @@ export async function linkedFlow(
   pins?: Readonly<Record<string, string>>,
 ): Promise<CompiledFlowV1> {
   if (!compiled.references.subflowIds?.length) return compiled;
-  const linked = await linkSubflows(flowId, compiled, subflowLoader(tx, tenantId), pins ?? {});
+  const load = subflowLoader(tx, tenantId);
+  const linked = await linkSubflows(
+    flowId,
+    compiled,
+    // a run under way never takes a subflow it did not start with: one that started unlinked stays unlinked
+    pins
+      ? (subflowId, versionId) => (versionId ? load(subflowId, versionId) : Promise.resolve(null))
+      : load,
+    pins ?? {},
+  );
+  if (!linked.ok)
+    console.warn(`flow ${flowId} runs without its subflows: ${linked.error} at ${linked.nodeId}`);
   return linked.ok ? linked.compiled : compiled;
 }

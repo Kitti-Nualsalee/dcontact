@@ -21,7 +21,7 @@ import {
   TextField,
   type ChatTranscriptMessage,
 } from '@d-contact/ui-react';
-import type { BusinessHoursSchedule, FlowApi } from './api.js';
+import { FlowApiError, type BusinessHoursSchedule, type FlowApi } from './api.js';
 import { nodeName, portLabel, type FlowT } from './labels.js';
 import { findNode } from './model.js';
 import type { OptionsState } from './properties.js';
@@ -226,6 +226,7 @@ export function SimulatorPanel({
   const [firstMessage, setFirstMessage] = useState('');
   const [reply, setReply] = useState('');
   const [startProblem, setStartProblem] = useState<string | null>(null);
+  const [linking, setLinking] = useState(false);
   const [tab, setTab] = useState<'chat' | 'path' | 'variables'>('chat');
   const root = useRef<HTMLElement>(null);
   useEffect(() => library.player.stop, [library.player.stop]);
@@ -398,11 +399,23 @@ export function SimulatorPanel({
       ),
     };
     // #1372 6e the subflows called run at their published version, as for a new piece of work
+    let unreachable = false;
+    setLinking(true);
     const linked = await simLink(document, async (flowId) => {
-      const detail = await api.detail(flowId);
-      const published = detail.versions.find((version) => version.status === 'PUBLISHED');
-      return published ? (await api.version(flowId, published.id)).document : null;
-    });
+      try {
+        const detail = await api.detail(flowId);
+        const published = detail.versions.find((version) => version.status === 'PUBLISHED');
+        return published ? (await api.version(flowId, published.id)).document : null;
+      } catch (error) {
+        // a subflow that is gone is not published; anything else is a load that failed and can be tried again
+        if (!(error instanceof FlowApiError && error.status === 404)) unreachable = true;
+        return null;
+      }
+    }).finally(() => setLinking(false));
+    if (unreachable) {
+      setStartProblem(t('sim.subflowLoadFailed'));
+      return;
+    }
     const result = simStart(document, settings, schedules.list, voice ? '' : firstMessage, linked);
     if (!result.ok) {
       setStartProblem(t(`sim.cannotStart.${result.reason}`));
@@ -572,10 +585,10 @@ export function SimulatorPanel({
         <div data-sim-focus="start" className="flow-sim-buttons">
           <Button
             variant="primary"
-            isDisabled={blocked || schedules.status !== 'ready'}
+            isDisabled={blocked || linking || schedules.status !== 'ready'}
             onPress={start}
           >
-            {t('sim.start')}
+            {t(linking ? 'sim.starting' : 'sim.start')}
           </Button>
         </div>
       </aside>
@@ -910,10 +923,10 @@ export function SimulatorPanel({
             {trace.map((entry, index) => {
               // #1372 6e a step of a subflow is not on this canvas
               if (entry.flowId)
-                return (
+                // one line stands for the steps of a subflow in a row
+                return trace[index - 1]?.flowId === entry.flowId ? null : (
                   <li key={index}>
                     <span className="flow-sim-step">
-                      <span>{entry.nodeId}</span>
                       <span className="flows-muted">
                         {t('sim.subflowStep', { name: subflowName(entry.flowId) })}
                       </span>

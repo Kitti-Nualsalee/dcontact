@@ -537,7 +537,8 @@ export class ManagedVoiceFlow {
     const legs = await failOpenTransfers(tx, tenantId, run.interactionId, 'RUN_DROPPED', now);
     await tx.$executeRaw`
       UPDATE flow_runs SET status='FAILED',outcome='FAILED',wake_at=NULL,ended_at=${now},updated_at=${now},
-        state=jsonb_set(jsonb_set(jsonb_set(jsonb_set(state,'{status}','"FAILED"'),'{vars}','{}'::jsonb),
+        -- #1372 6e the variables a calling flow keeps while a subflow runs are dropped too
+        state=jsonb_set(jsonb_set(jsonb_set(jsonb_set(state,'{status}','"FAILED"'),'{vars}','{}'::jsonb)-'frames',
           '{wait}','null'::jsonb),'{outcome}',
           jsonb_build_object('kind','FAILED','nodeId',state->'nodeId','reason',${reason}::text))
       WHERE tenant_id=${tenantId}::uuid AND id=${runId}::uuid`;

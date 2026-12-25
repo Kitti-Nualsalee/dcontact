@@ -346,9 +346,7 @@ function FlowList({ api, onOpen }: { api: FlowApi; onOpen: (flowId: string) => v
                 <Cell>
                   <span className="flows-status">
                     <Badge>{t(`family.${flow.family}`)}</Badge>
-                    {flow.kind === 'SUBFLOW' ? (
-                      <Badge tone="info">{t('kind.SUBFLOW')}</Badge>
-                    ) : null}
+                    {flow.kind === 'SUBFLOW' ? <Badge>{t('kind.SUBFLOW')}</Badge> : null}
                   </span>
                 </Cell>
                 <Cell>
@@ -383,14 +381,12 @@ function FlowList({ api, onOpen }: { api: FlowApi; onOpen: (flowId: string) => v
                 <Cell>
                   {flow.kind === 'SUBFLOW' ? (
                     // #1372 6e a subflow has no entry point: it is used by the flows that call it
-                    <span
-                      className="flows-muted"
-                      title={
-                        (flow.callers ?? []).map((caller) => caller.name).join(', ') || undefined
-                      }
-                    >
+                    <span className="flows-muted">
                       {flow.callers?.length
-                        ? t('list.usedBy', { count: flow.callers.length })
+                        ? t('list.usedByNames', {
+                            count: flow.callers.length,
+                            flows: flow.callers.map((caller) => caller.name).join(', '),
+                          })
                         : t('list.unused')}
                     </span>
                   ) : (

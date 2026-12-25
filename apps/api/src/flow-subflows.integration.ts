@@ -4,6 +4,7 @@ import test, { after } from 'node:test';
 import { PrismaClient } from '@d-contact/db';
 import type { FlowDocumentV1 } from '@d-contact/flow-engine';
 import { FlowAuthoring } from './flow-authoring.js';
+import { releaseFlowRun } from './flow-chat-host.js';
 import { createChatFlowHost } from './flow-chat-wiring.js';
 import { FlowError } from './flow-errors.js';
 import { WebchatHub } from './webchat-hub.js';
@@ -406,4 +407,22 @@ test('#1372 6e a chat runs the subflow and keeps its version when a new one is p
   assert.deepEqual(detail.subflows, [
     { id: subflow.id, name: (await authoring.detail(f.admin, subflow.id)).flow.name },
   ]);
+
+  // a chat dropped while inside the subflow keeps none of the values of either flow
+  const third = await visitor();
+  await third.send('hi');
+  const dropped = (await third.interaction()).id;
+  const inside = await owner.flowRun.findFirstOrThrow({
+    where: { tenantId: f.tenantId, interactionId: dropped },
+  });
+  assert.equal((inside.state as { frames?: unknown[] }).frames?.length, 1);
+  await owner.$transaction((tx) =>
+    releaseFlowRun(tx, f.tenantId, dropped, 'FLOWS_OFF', new Date()),
+  );
+  const released = (await owner.flowRun.findFirstOrThrow({ where: { id: inside.id } })).state as {
+    vars: object;
+    frames?: unknown;
+  };
+  assert.deepEqual(released.vars, {});
+  assert.equal(released.frames, undefined);
 });

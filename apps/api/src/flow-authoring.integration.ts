@@ -423,13 +423,41 @@ test('the database itself refuses a flow on a number without an admin, or with a
     document: greetingFlow(f.voiceQueueId, f.thaiClip),
   });
   await flows.publish(f.admin, voice.id, {});
-  const change = (actor: string | null, extra: string, tenantId = f.tenantId) =>
+  const change = (actor: string | null, extra: string, tenantId = f.tenantId, flowId = voice.id) =>
     withTenantDatabaseTransaction(application, tenantId, async (tx) => {
       if (actor) await tx.$executeRaw`SELECT set_config('app.flow_binding_actor',${actor},true)`;
       return tx.$executeRawUnsafe(
-        `UPDATE voice_destinations SET flow_id='${voice.id}'::uuid,config_revision=config_revision+1${extra} WHERE id='${f.numberId}'::uuid`,
+        `UPDATE voice_destinations SET flow_id='${flowId}'::uuid,config_revision=config_revision+1${extra} WHERE id='${f.numberId}'::uuid`,
       );
     });
+  // #1372 6e a published voice subflow is never bound to a number, even when the API is passed by
+  const subflow = await flows.create(f.admin, {
+    name: 'Voice part',
+    family: 'VOICE',
+    kind: 'SUBFLOW',
+    document: {
+      schemaVersion: 'FLOW_AUTHORING_V1',
+      family: 'VOICE',
+      kind: 'SUBFLOW',
+      contract: { inputs: [], outputs: [] },
+      variables: [],
+      trigger: { nodeId: 'start', type: 'TRIGGER' },
+      nodes: [{ nodeId: 'back', type: 'END', config: {} }],
+      edges: [
+        { edgeId: 'e1', source: { nodeId: 'start', portId: 'next' }, target: { nodeId: 'back' } },
+      ],
+      settings: { fallbackNodeId: 'back' },
+    },
+  });
+  await flows.publish(f.admin, subflow.id, {});
+  await assert.rejects(
+    change(f.admin.userId, '', f.tenantId, subflow.id),
+    /VOICE_CONFIG_V1_REQUIRED/,
+  );
+  await assert.rejects(
+    owner.$executeRaw`UPDATE flows SET kind='FLOW' WHERE id=${subflow.id}::uuid`,
+    /FLOW_KIND_FIXED/,
+  );
   await assert.rejects(change(null, ''), /VOICE_CONFIG_V1_REQUIRED/);
   await assert.rejects(change(f.supervisor.userId, ''), /VOICE_CONFIG_V1_REQUIRED/);
   await assert.rejects(change(f.admin.userId, ',is_active=false'), /VOICE_CONFIG_V1_REQUIRED/);

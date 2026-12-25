@@ -775,7 +775,8 @@ export async function releaseFlowRun(
     UPDATE flow_runs SET status = 'FAILED', outcome = 'FAILED', wake_at = NULL,
       ended_at = ${now.toISOString()}::timestamptz, updated_at = ${now.toISOString()}::timestamptz,
       state = jsonb_set(
-        jsonb_set(jsonb_set(state, '{status}', '"FAILED"'), '{vars}', '{}'::jsonb),
+        -- #1372 6e the variables a calling flow keeps while a subflow runs are dropped too
+        jsonb_set(jsonb_set(state, '{status}', '"FAILED"'), '{vars}', '{}'::jsonb) - 'frames',
         '{outcome}',
         jsonb_build_object('kind', 'FAILED', 'nodeId', state->'nodeId', 'reason', ${reason}::text))
     WHERE tenant_id = ${tenantId}::uuid AND id = ${run.id}::uuid`);

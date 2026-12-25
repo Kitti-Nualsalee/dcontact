@@ -392,6 +392,15 @@ test('#1372 6e the Agent sees the subflow values of a queue inside it; ended run
   assert.equal(masked.vars.step, 'asking');
 });
 
+test('#1372 6e a run inside a subflow the flow was not linked with keeps none of its values', async () => {
+  const compiled = await linked();
+  const started = startRun(compiled, { language: 'en', system: {} }, env);
+  const inside = { ...started.run, vars: { ...started.run.vars, code: '9999' } };
+  const masked = maskRun(compile(mainFlow()), inside);
+  assert.deepEqual(masked.vars, {});
+  assert.deepEqual(masked.frames, []);
+});
+
 test('#1372 6e a run whose subflow is not linked fails to the entry queue; an unlinked node goes to the fallback', async () => {
   const compiled = await linked();
   const started = startRun(compiled, { language: 'en', system: {} }, env);
@@ -412,6 +421,8 @@ test('#1372 6e a run whose subflow is not linked fails to the entry queue; an un
   assert.deepEqual(texts(unlinked.effects), ['Bye']);
   assert.ok(unlinked.run.trace.some((entry) => entry.note === 'failed:SUBFLOW_UNAVAILABLE'));
   assert.equal(unlinked.run.outcome?.kind, 'ENDED');
+  // a run that started unlinked records that it started with no subflow, so it never takes one later
+  assert.deepEqual(unlinked.run.pins, {});
 });
 
 test('#1372 6e a queue inside a subflow hands the work over from there', async () => {

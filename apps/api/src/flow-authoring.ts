@@ -566,6 +566,16 @@ async function bindNumber(tx: Tx, actor: FlowActor, id: string, flowId: string |
   }
 }
 
+/**
+ * #1372 6e two subflows that call each other published at once may wait on each other's rows; Postgres ends one,
+ * and the Admin is asked to try again instead of seeing a server error
+ */
+function busyOnDeadlock(error: unknown): never {
+  if (error instanceof Error && /40P01|deadlock detected/.test(error.message))
+    throw new FlowError('CONFIG_BUSY');
+  throw error;
+}
+
 export class FlowAuthoring {
   constructor(private readonly database: PrismaClient) {}
 
@@ -1014,7 +1024,7 @@ export class FlowAuthoring {
         randomUUID(),
       );
       return { ...versionView(published), diagnostics };
-    });
+    }).catch(busyOnDeadlock);
   }
 
   /** Binds an entry point to a flow (or unbinds it with `flowId: null`). */

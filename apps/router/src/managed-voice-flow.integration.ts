@@ -1735,3 +1735,19 @@ test('#1372 6e a call runs a voice subflow, hears its goodbye, and goes on with 
   assert.equal(state.vars.account, '[MASKED]');
   assert.ok(!storedText([now.run?.state, now.interaction.metadata]).includes('471'));
 });
+
+test('#1372 6e a call dropped inside a subflow keeps none of the values of either flow', async (t) => {
+  const f = await fixture(t);
+  await withSubflow(f);
+  await f.created();
+  await f.press('4');
+  const inside = (await f.state()).run!.state as { frames?: unknown[] };
+  assert.equal(inside.frames?.length, 1);
+  await f.runtimeWith(false).tick(f.tenantId, NODE);
+  const now = await f.state();
+  assert.equal(now.run?.outcome, 'FAILED');
+  const state = now.run?.state as { vars: object; frames?: unknown };
+  assert.deepEqual(state.vars, {});
+  assert.equal(state.frames, undefined);
+  assert.ok(!storedText([now.run?.state]).includes('"4"'));
+});

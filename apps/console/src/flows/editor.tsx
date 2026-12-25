@@ -43,7 +43,13 @@ import {
   TextField,
   toastQueue,
 } from '@d-contact/ui-react';
-import type { FlowApi, FlowSummary, FlowVersionDetail, FlowVersionSummary } from './api.js';
+import {
+  FlowApiError,
+  type FlowApi,
+  type FlowSummary,
+  type FlowVersionDetail,
+  type FlowVersionSummary,
+} from './api.js';
 import { FlowCanvas, NodeIcon, type CanvasHandle } from './canvas.js';
 import {
   autoLayout,
@@ -603,11 +609,14 @@ function EditorBody({
           />
           {flow.kind === 'SUBFLOW' ? (
             // #1372 6e a subflow has no entry point; it shows who calls it instead
-            <Badge tone="info">
+            <span className="flows-muted">
               {flow.callers?.length
-                ? t('list.usedBy', { count: flow.callers.length })
+                ? t('list.usedByNames', {
+                    count: flow.callers.length,
+                    flows: flow.callers.map((caller) => caller.name).join(', '),
+                  })
                 : t('list.unused')}
-            </Badge>
+            </span>
           ) : (
             <Button size="sm" variant="ghost" onPress={() => setEntriesOpen(true)}>
               {flow.entries.length
@@ -1258,15 +1267,10 @@ function Outline({
 
 function variableUsage(document: FlowDocumentV1, key: string): number {
   const patterns = [`{{vars.${key}}}`, `"assign":"${key}"`, `"var":"${key}"`, `["vars","${key}"]`];
-  const role = contractRole(document, key);
-  return (
-    document.nodes.filter((node) => {
-      const json = JSON.stringify(node);
-      return patterns.some((pattern) => json.includes(pattern));
-    }).length +
-    // #1372 6e callers of a subflow pass it or read it
-    (role.input !== 'none' || role.output ? 1 : 0)
-  );
+  return document.nodes.filter((node) => {
+    const json = JSON.stringify(node);
+    return patterns.some((pattern) => json.includes(pattern));
+  }).length;
 }
 
 function Variables({
@@ -1308,7 +1312,13 @@ function Variables({
                     <Badge tone="attention">{t('variables.sensitive')}</Badge>
                   ) : null}
                   {contractRole(document, variable.key).input !== 'none' ? (
-                    <Badge>{t('variables.contractInput')}</Badge>
+                    <Badge>
+                      {t('variables.contractInputBadge', {
+                        need: t(
+                          `variables.contractInput_${contractRole(document, variable.key).input}` as never,
+                        ),
+                      })}
+                    </Badge>
                   ) : null}
                   {contractRole(document, variable.key).output ? (
                     <Badge>{t('variables.contractOutput')}</Badge>
@@ -1797,7 +1807,24 @@ function PublishDialog({
       onDone(published);
     } catch (error) {
       setBusy(false);
-      setFailure(errorText(t, error));
+      // #1372 6e a subflow version refused for a flow that calls it: name the flow, not the subflow's own steps
+      const broken =
+        error instanceof FlowApiError
+          ? error.diagnostics.filter((item) => item.path?.startsWith('callers.'))
+          : [];
+      setFailure(
+        broken.length
+          ? t('publish.subflowBreaks', {
+              flows: broken
+                .map(
+                  (item) =>
+                    flow.callers?.find((caller) => `callers.${caller.id}` === item.path)?.name ??
+                    t('sim.subflowUnnamed'),
+                )
+                .join(', '),
+            })
+          : errorText(t, error),
+      );
     }
   };
   const errorItems = placed.filter((item) => item.diagnostic.severity === 'error');

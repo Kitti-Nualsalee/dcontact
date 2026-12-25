@@ -1406,17 +1406,20 @@ export function maskRun<T extends Pick<FlowRunState, 'vars' | 'frames'>>(
   run: T,
 ): T {
   const all = scopes(compiled, run);
+  // a run inside a subflow `compiled` was not linked with: which values are sensitive is not known, so none are kept
+  if (all.length !== (run.frames?.length ?? 0) + 1)
+    return { ...run, vars: {}, ...(run.frames ? { frames: [] } : {}) };
   const mask = (flow: CompiledFlowV1, vars: Readonly<Record<string, FlowScalar>>) => {
     const masked: Record<string, FlowScalar> = { ...vars };
     for (const { key, sensitive } of Object.values(flow.variables))
       if (sensitive && masked[key] !== null && masked[key] !== undefined) masked[key] = MASKED;
     return masked;
   };
-  const frames = run.frames?.map((frame, depth) =>
-    all[depth] ? { ...frame, vars: mask(all[depth].flow, frame.vars) } : frame,
-  );
-  const active = all.length === (run.frames?.length ?? 0) + 1 ? all.at(-1)!.flow : compiled;
-  return { ...run, vars: mask(active, run.vars), ...(frames ? { frames } : {}) };
+  const frames = run.frames?.map((frame, depth) => ({
+    ...frame,
+    vars: mask(all[depth]!.flow, frame.vars),
+  }));
+  return { ...run, vars: mask(all.at(-1)!.flow, run.vars), ...(frames ? { frames } : {}) };
 }
 
 /** The variables to keep once a run has ended: what the customer gave in confidence is no longer needed. */
@@ -1460,7 +1463,10 @@ export function startRun(
     trace: [],
     traceDropped: 0,
     handoff: null,
-    ...(compiled.subflows ? { pins: subflowPins(compiled) } : {}),
+    // a flow that calls subflows always records what it started with, even nothing when they could not be linked
+    ...(compiled.subflows || compiled.references.subflowIds?.length
+      ? { pins: subflowPins(compiled) }
+      : {}),
   };
   const execution = new Execution(compiled, initial, env);
   execution.advance(compiled.entryNodeId);

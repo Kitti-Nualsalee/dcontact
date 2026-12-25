@@ -34,7 +34,9 @@
     "count_other": "{{count}} flows",
     "usedBy_one": "Used by {{count}} flow",
     "usedBy_other": "Used by {{count}} flows",
-    "unused": "Not used yet"
+    "unused": "Not used yet",
+    "usedByNames_one": "Used by {{flows}}",
+    "usedByNames_other": "Used by {{count}} flows: {{flows}}"
   },
   "versions": {
     "live": "v{{version}} live",
@@ -71,7 +73,7 @@
     },
     "kind": "Type",
     "kindHelp": {
-      "FLOW": "Runs when a chat or call comes in through an entry point.",
+      "FLOW": "Runs when a chat or call comes in through an entry point. You can't change this later.",
       "SUBFLOW": "Steps other flows reuse, such as checking who the customer is. It has no entry point. You can't change this later."
     }
   },
@@ -452,10 +454,10 @@
     },
     "subflow": {
       "title": "Subflow",
-      "help": "The steps of the subflow run here. When it reaches an end, this flow goes on by Done.",
+      "help": "The steps of the subflow run here. When it reaches an end, this flow continues through the “Done” exit.",
       "flow": "Subflow to run",
       "missing": "This subflow is not published, or is for another channel. Pick another one.",
-      "none": "No published subflow for this channel yet. Create one in the flow list.",
+      "none": "No published subflow for this channel yet. Create one from the flow list, then publish it.",
       "unknown": "Unavailable subflow",
       "inputs": "Values it gets",
       "noInputs": "This subflow takes no values.",
@@ -467,7 +469,9 @@
       "noOutputs": "This subflow gives nothing back.",
       "outputHelp": "Kept in a variable of this flow · {{type}}",
       "notKept": "Don't keep",
-      "note": "Only the values above cross between the flows. Work already in the flow keeps the subflow version it started with."
+      "note": "Only the values above cross between the flows. Work already in the flow keeps the subflow version it started with.",
+      "pickOne": "Pick the subflow to run",
+      "loading": "Loading subflows…"
     }
   },
   "variables": {
@@ -501,7 +505,8 @@
     "contractInput_optional": "Optional",
     "contractInput_required": "Required",
     "contractOutputRole": "Give back to the calling flow",
-    "contractOutputHelp": "When the subflow ends, the calling flow can keep this value."
+    "contractOutputHelp": "When the subflow ends, the calling flow can keep this value.",
+    "contractInputBadge": "Input · {{need}}"
   },
   "problems": {
     "title": "Problems",
@@ -558,7 +563,8 @@
     "blocked_one": "Fix {{count}} error before publishing",
     "blocked_other": "Fix {{count}} errors before publishing",
     "subflowImpact": "New work in these flows will run this version: {{flows}}",
-    "subflowUnused": "No flow runs this subflow yet."
+    "subflowUnused": "No flow runs this subflow yet.",
+    "subflowBreaks": "This version would stop these flows from working: {{flows}}. Open them and check what they send to and keep from this subflow."
   },
   "rollback": {
     "title": "Use v{{version}} of {{name}} again",
@@ -799,9 +805,11 @@
     "customerKnown": "Regular customer",
     "customerVip": "VIP customer",
     "inSubflow": "In subflow: {{name}}",
-    "subflowStep": "in subflow {{name}}",
+    "subflowStep": "In subflow {{name}}",
     "subflowVariables": "Showing the variables of subflow {{name}}",
-    "subflowUnnamed": "unnamed"
+    "subflowUnnamed": "Unnamed subflow",
+    "subflowLoadFailed": "Couldn't load the subflows this flow runs. Check your connection and start again.",
+    "starting": "Starting…"
   },
   "transfer": {
     "import": "Import",

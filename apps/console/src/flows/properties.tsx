@@ -1379,9 +1379,15 @@ function SubflowSettings({
         selectedKey={config.flowId ? config.flowId.toLowerCase() : null}
         isDisabled={readOnly || subflows === undefined}
         isRequired
-        isInvalid={!!config.flowId && !chosen && subflows !== undefined}
-        errorMessage={t('settings.subflow.missing')}
-        description={offered.length ? undefined : t('settings.subflow.none')}
+        isInvalid={subflows !== undefined && !chosen}
+        errorMessage={t(config.flowId ? 'settings.subflow.missing' : 'settings.subflow.pickOne')}
+        description={
+          subflows === undefined
+            ? t('settings.subflow.loading')
+            : offered.length
+              ? undefined
+              : t('settings.subflow.none')
+        }
         onSelectionChange={(key) =>
           // what crosses belongs to the subflow picked: a new one starts with nothing mapped
           update({ ...node, config: { flowId: String(key), inputs: [], outputs: [] } })
