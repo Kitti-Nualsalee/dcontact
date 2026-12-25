@@ -27,6 +27,9 @@ type Waiting = {
 /** shorter ones belong to the screen, and Chrome is free to slow them down */
 const LONG_MS = 1_000;
 
+/** above any handle the browser gives in the life of a page */
+const FIRST_ID = 2 ** 40;
+
 /** Without a worker the page keeps its own timers: slow in the background, but running */
 export function installBackgroundTimers(createPort: () => Port, page: Timers = globalThis): void {
   const timers = createBackgroundTimers(createPort, page);
@@ -50,8 +53,7 @@ export function createBackgroundTimers(
   const { setTimeout, clearTimeout, setInterval, clearInterval } = page;
   const waiting = new Map<number, Waiting>();
   let working = true;
-  // above any handle the browser gives in the life of a page
-  let next = 2 ** 40;
+  let next = FIRST_ID;
   const fire = (id: number) => {
     const timer = waiting.get(id);
     if (!timer?.repeat) waiting.delete(id);
@@ -84,7 +86,12 @@ export function createBackgroundTimers(
     };
   const stop = (native: (id: never) => void) => (id?: unknown) => {
     const timer = waiting.get(id as number);
-    if (!timer) return native.call(page, id as never);
+    if (!timer) {
+      // One of these that already ran or was cleared. The browser reads a handle as 32 bits, so passing it on would
+      // clear whatever timer of the page has the low bits as its handle (#1340: the lease heartbeat of an embed)
+      if (typeof id === 'number' && id >= FIRST_ID) return;
+      return native.call(page, id as never);
+    }
     waiting.delete(id as number);
     if (working) port.postMessage({ id: id as number });
     else native.call(page, timer.native as never);

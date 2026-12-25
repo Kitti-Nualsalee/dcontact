@@ -101,3 +101,20 @@ test('#1333 timers made for one client leave the timers of the page alone', () =
     undefined,
   );
 });
+
+test('#1340 clearing a timer that already ran or was cleared never reaches the browser, with or without the worker', () => {
+  for (const broken of [false, true]) {
+    const { native, timers, fire, fail } = page();
+    if (broken) fail();
+    const reconnect = timers.setTimeout(() => undefined, 5_000);
+    const beat = timers.setInterval(() => undefined, 20_000);
+    fire(reconnect);
+    if (broken) timers.clearTimeout(reconnect);
+    timers.clearInterval(beat);
+    native.length = 0;
+    // the browser would read the handle as 32 bits and stop a timer that is not this one
+    timers.clearTimeout(reconnect);
+    timers.clearInterval(beat);
+    assert.deepEqual(native, [], broken ? 'page timers' : 'worker');
+  }
+});

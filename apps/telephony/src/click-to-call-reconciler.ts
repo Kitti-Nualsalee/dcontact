@@ -136,8 +136,9 @@ export class ClickToCallReconciler {
     if (!over) return;
     const misses = (this.misses.get(leg) ?? 0) + 1;
     this.misses.set(leg, misses);
-    // said again every round until the records move; a leg known never to come needs no second look
-    if (dropped || misses >= MISSES_TO_END)
+    // said again every round until the records move; a leg known never to come needs no second look, but one that was
+    // answered did come: its own hangup event, with the real end, may be on the way
+    if ((dropped && call.state === 'ASSIGNED') || misses >= MISSES_TO_END)
       await this.report(tenantId, call, 'call.hangup', this.now());
   }
 

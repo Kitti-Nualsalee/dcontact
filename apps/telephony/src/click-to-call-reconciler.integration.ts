@@ -223,6 +223,24 @@ test('a leg that existed or was dropped needs no waiting; one miss alone does no
   assert.equal(cancelled.said.length, 1);
 });
 
+test('#1340 an answered leg this process dropped is not ended on the first miss: its own hangup may be on the way', async () => {
+  const f = await dial();
+  await owner.interaction.update({
+    where: { id: f.originate.interactionId },
+    data: { state: 'ACTIVE', answeredAt: new Date() },
+  });
+  f.dropped.add(f.leg);
+  f.line.exists = 'false';
+  const reconciler = f.reconciler();
+  await reconciler.tickTenant(f.tenantId);
+  assert.equal(f.said.length, 0);
+  await reconciler.tickTenant(f.tenantId);
+  assert.deepEqual(
+    f.said.map((event) => event.type),
+    ['call.hangup'],
+  );
+});
+
 test('the calls of another node are not this one to judge', async () => {
   const f = await dial();
   f.line.exists = 'false';

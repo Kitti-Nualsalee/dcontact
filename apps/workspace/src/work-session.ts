@@ -496,18 +496,18 @@ export class WorkSessionClient {
     if (code === LEASE_REQUIRED_CLOSE_CODE && this.state.phase === 'held') this.lose('expired');
   }
 
-  /** Release an idle controller after its phone disappears. The server guards in-flight work. */
+  /**
+   * Give an idle lease back; the server guards in-flight work. False = still held here, so it keeps beating: work the
+   * server knows of needs the lease alive. The caller says so or tries again.
+   */
   async releaseIdle(): Promise<boolean> {
     const leaseId = this.leaseId();
     if (!leaseId || this.options.busy?.()) return false;
     try {
       await this.options.api.release(leaseId);
     } catch (error) {
-      if (!(error instanceof WorkSessionRequestError && error.code === 'WORK_SESSION_CHANGED')) {
-        // Let the server sweep this lease when idle. It keeps the lease while work is in hand.
-        if (this.leaseId() === leaseId) this.socket = undefined;
+      if (!(error instanceof WorkSessionRequestError && error.code === 'WORK_SESSION_CHANGED'))
         return false;
-      }
     }
     if (this.leaseId() === leaseId) this.lose('released');
     return true;

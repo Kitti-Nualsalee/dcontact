@@ -107,6 +107,9 @@ const e2eShellProps = {
 // must be a constant — WorkspaceApp creates a new dphone when the factory changes (a re-render must not cut the call)
 const e2eCreateDphone: DphoneFactory = (remoteAudio, callbacks) => {
   remoteAudio.addEventListener('e2e:sip-terminated', () => callbacks.onSessionTerminated?.());
+  remoteAudio.addEventListener('e2e:control-disconnected', () =>
+    callbacks.onControlDisconnected?.(),
+  );
   return createDeterministicDphone(callbacks);
 };
 

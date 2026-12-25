@@ -307,6 +307,8 @@ const LIVE_SILENCE_MS = 5_000;
 const LIVE_HANDSHAKE_MS = 10_000;
 /** waits between tries to open a lost session socket again: the last one repeats, well within the lease's 60 seconds */
 const LIVE_RECONNECT_MS = [1_000, 2_000, 5_000, 10_000];
+/** how often a lease is offered back after the Agent's phone is gone */
+const PHONE_LOST_RELEASE_MS = 5_000;
 const DTMF_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
 
 function formatDuration(totalSeconds: number): string {
@@ -1502,12 +1504,25 @@ function AgentWorkspace({
       setDisconnectedPhoneLease(undefined);
       return;
     }
-    void leaseClient.current?.releaseIdle().then((released) => {
+    // refused while the server still counts work this page does not (a dialled call that rings), or not reached: again,
+    // since the page keeps the lease alive and a phone cannot be connected until it is given back
+    const timers = workerTimers() ?? window;
+    let stopped = false;
+    let retry: unknown;
+    const release = async () => {
+      const released = await leaseClient.current?.releaseIdle();
+      if (stopped) return;
       if (released)
         setDisconnectedPhoneLease((current) =>
           current === disconnectedPhoneLease ? undefined : current,
         );
-    });
+      else retry = timers.setTimeout(() => void release(), PHONE_LOST_RELEASE_MS);
+    };
+    void release();
+    return () => {
+      stopped = true;
+      if (retry !== undefined) timers.clearTimeout(retry as number);
+    };
   }, [disconnectedPhoneLease, heldLeaseId, workInHand]);
   if (heldLeaseId) customerLease.current = heldLeaseId;
 
