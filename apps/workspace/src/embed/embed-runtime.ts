@@ -51,6 +51,8 @@ export class EmbedRuntime {
   private readonly dialled = new Map<string, string>();
   /** the request of the newest dial: the next call of its own that shows up belongs to it */
   private newestDial: string | undefined;
+  /** calls already on screen: a dial made after that is not theirs (the page was reloaded during the call) */
+  private readonly shown = new Set<string>();
   /** the call ended before the server's answer to the dial arrived: told after it */
   private endedEarly: DialEndedEvent | undefined;
   private readonly listeners = new Set<(state: PrefillState) => void>();
@@ -163,6 +165,9 @@ export class EmbedRuntime {
       result = this.result(request, 'unavailable', 'SERVER_UNAVAILABLE');
     }
     this.deps.send(result);
+    // refused: no call will show up for it. Without the server's word there may still be one
+    if (result.status !== 'dialing' && result.reasonCode !== 'SERVER_UNAVAILABLE')
+      this.newestDial = undefined;
     // the call's own card may already be on screen: then there is nothing left for the prompt to say
     this.setPrefill(
       result.status === 'dialing' && this.dialShown
@@ -194,9 +199,11 @@ export class EmbedRuntime {
   /** the live call card takes over from the prompt */
   private takenOver(interactionId: string) {
     this.dialShown = true;
-    if (this.newestDial && !this.dialled.has(interactionId))
-      this.dialled.set(interactionId, this.newestDial);
-    this.newestDial = undefined;
+    if (!this.shown.has(interactionId)) {
+      if (this.newestDial) this.dialled.set(interactionId, this.newestDial);
+      this.newestDial = undefined;
+      this.shown.add(interactionId);
+    }
     const { prefill } = this;
     if (
       prefill.phase === 'unanswered' ||
@@ -205,9 +212,10 @@ export class EmbedRuntime {
       this.setPrefill({ phase: 'idle' });
   }
 
-  private dialEnded({ interaction, outcome }: DialEndedEvent) {
+  private dialEnded({ interaction, outcome, superseded }: DialEndedEvent) {
     const requestId = this.dialled.get(interaction.id);
     this.dialled.delete(interaction.id);
+    this.shown.delete(interaction.id);
     this.deps.send({
       v: 1,
       type: 'dphone.call.ended',
@@ -215,7 +223,8 @@ export class EmbedRuntime {
       interactionId: interaction.id,
       outcome,
     });
-    if (outcome !== 'connected') this.unanswered(interaction.caller, outcome);
+    // the next call is what the Agent looks at: the prompt would take the keyboard from its buttons
+    if (outcome !== 'connected' && !superseded) this.unanswered(interaction.caller, outcome);
   }
 
   private unanswered(number: string | null, outcome: DialOutcome) {

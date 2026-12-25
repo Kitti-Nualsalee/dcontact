@@ -434,11 +434,8 @@ test('a lease that ran out while no API answered waits for its page after the st
   assert.equal((await restarted.heartbeat(actor, lease.leaseId)).status, 'ACTIVE');
   assert.equal(await restarted.isCurrent(actor, lease.leaseId), true);
 
-  // the page comes back no more: closed once the recovery time is over
-  clock += 60_000;
-  await restarted.sweep();
-  assert.equal(await released(lease.leaseId), null);
-  clock += 11_000;
+  // it was back once: from here on it is as strict as ever, also within the recovery time
+  clock += 61_000;
   await restarted.sweep();
   assert.ok(await released(lease.leaseId));
 
@@ -447,19 +444,36 @@ test('a lease that ran out while no API answered waits for its page after the st
   clock += 61_000;
   assert.equal((await restarted.heartbeat(actor, usual.leaseId)).status, 'EXPIRED');
 
-  // another place of the same Agent does not wait for the recovery time
+  // another place of the same Agent does not get the work by itself meanwhile, only by a confirmed move
   const old = await take(restarted);
   clock += 70_000;
   const again = api();
-  const moved = await take(again);
-  assert.notEqual(moved.leaseId, old.leaseId);
+  assert.equal((await again.status(actor)).holder?.leaseId, old.leaseId);
+  await assert.rejects(take(again), { code: 'WORK_SESSION_HELD' });
+  const moved = await again.takeover(
+    actor,
+    { surface: 'workspace', hostOrigin: null, expectedLeaseId: old.leaseId },
+    'recovery',
+  );
   assert.ok(await released(old.leaseId));
 
+  // the page comes back no more: closed once the recovery time is over
+  clock += 70_000;
+  const waiting = api();
+  clock += 89_000;
+  // ran out 99 s ago
+  await waiting.sweep();
+  assert.equal(await released(moved.leaseId), null);
+  clock += 2_000;
+  await waiting.sweep();
+  assert.ok(await released(moved.leaseId));
+
   // the API was away for long: the page gave up, so the lease goes at once
+  const last = await take(waiting);
   clock += 10 * 60_000;
   const late = api();
   await late.sweep();
-  assert.ok(await released(moved.leaseId));
+  assert.ok(await released(last.leaseId));
 });
 
 test('tenant separation: A cannot see the lease of B and the lease id of B cannot be used with the identity of A', async (t) => {

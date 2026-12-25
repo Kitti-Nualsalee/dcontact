@@ -78,7 +78,8 @@ export interface CallOptions {
 
 export class LauncherCore {
   private ready: DphoneReadyMessage | null = null;
-  private activeCall = false;
+  /** interaction id of the call being talked on */
+  private activeCall: string | null = null;
   private readonly queue: HostToDphoneMessage[] = [];
   private readonly calls = new Map<
     string,
@@ -92,7 +93,12 @@ export class LauncherCore {
   }
 
   get hasActiveCall(): boolean {
-    return this.activeCall;
+    return this.activeCall !== null;
+  }
+
+  /** word about an earlier call may come late, while the next one is being talked on */
+  private over(interactionId: string) {
+    if (this.activeCall === interactionId) this.activeCall = null;
   }
 
   /** handler of `message` on the host's window — returns true when it is a message from this dphone */
@@ -110,12 +116,13 @@ export class LauncherCore {
         for (const queued of this.queue.splice(0)) this.post(queued);
         break;
       case 'dphone.screenpop':
-        if (message.callState === 'ACTIVE' || message.callState === 'HELD') this.activeCall = true;
-        if (message.callState === 'ENDED') this.activeCall = false;
+        if (message.callState === 'ACTIVE' || message.callState === 'HELD')
+          this.activeCall = message.interactionId;
+        if (message.callState === 'ENDED') this.over(message.interactionId);
         this.options.emit('screenpop', message);
         break;
       case 'dphone.activity':
-        this.activeCall = false;
+        this.over(message.interactionId);
         void this.activity(message);
         break;
       case 'dphone.call.result': {
@@ -128,7 +135,7 @@ export class LauncherCore {
         break;
       }
       case 'dphone.call.ended':
-        this.activeCall = false;
+        this.over(message.interactionId);
         this.options.emit('callended', message);
         break;
       case 'dphone.error': {

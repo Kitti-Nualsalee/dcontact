@@ -246,8 +246,13 @@ export interface WorkspaceAppProps {
 export type WorkspaceCallInteraction = NonNullable<AgentWorkspaceSnapshot['interaction']>;
 export type WorkspaceCallEvent =
   | { type: 'offered' | 'answered'; interaction: WorkspaceCallInteraction }
-  // #1359: a call the Agent dialled ended
-  | { type: 'dial.ended'; interaction: WorkspaceCallInteraction; outcome: DialOutcome }
+  // #1359: a call the Agent dialled ended; `superseded` = the Agent already has the next call
+  | {
+      type: 'dial.ended';
+      interaction: WorkspaceCallInteraction;
+      outcome: DialOutcome;
+      superseded?: boolean;
+    }
   | { type: 'wrapup.completed'; interaction: WorkspaceCallInteraction; disposition: string };
 
 export type DphoneFactory = (
@@ -907,29 +912,34 @@ function AgentWorkspace({
     interaction: WorkspaceCallInteraction;
     outcome: DialOutcome;
   }>();
-  /** the newest call the Agent dialled: a late answer about an older one is not shown over it */
-  const lastDialled = useRef<string | undefined>(undefined);
+  /** the newest call in hand: a late answer about an earlier dial is not shown over it */
+  const lastCall = useRef<string | undefined>(undefined);
   const [dialEndedConnected, setDialEndedConnected] = useState<string>();
   useEffect(() => {
     if (!snapshot) return;
     const interaction = snapshot.interaction;
-    if (interaction?.state === 'ASSIGNED' || interaction?.state === 'ACTIVE') {
-      dialled.current = interaction.clickToCall ? interaction : undefined;
-      lastDialled.current = interaction.id;
-      setUnanswered(undefined);
-      return;
-    }
+    const live =
+      interaction?.state === 'ASSIGNED' || interaction?.state === 'ACTIVE'
+        ? interaction
+        : undefined;
     const ended = dialled.current;
+    if (live) {
+      dialled.current = live.clickToCall ? live : undefined;
+      lastCall.current = live.id;
+      setUnanswered(undefined);
+      if (ended?.id === live.id) return;
+    } else dialled.current = undefined;
+    // the router may give the next call before this page sees that the dial is over
     if (!ended) return;
-    dialled.current = undefined;
     const after = interaction?.id === ended.id ? interaction : undefined;
     if (ended.state === 'ASSIGNED' && !after?.answeredAt) {
       void readDialOutcome(api, ended.id).then((outcome) => {
-        if (lastDialled.current === ended.id) setUnanswered({ interaction: ended, outcome });
-        onCallEventRef.current?.({ type: 'dial.ended', interaction: ended, outcome });
+        const superseded = lastCall.current !== ended.id;
+        if (!superseded) setUnanswered({ interaction: ended, outcome });
+        onCallEventRef.current?.({ type: 'dial.ended', interaction: ended, outcome, superseded });
       });
     } else {
-      setDialEndedConnected(ended.id);
+      if (!live) setDialEndedConnected(ended.id);
       onCallEventRef.current?.({
         type: 'dial.ended',
         interaction: after ?? ended,

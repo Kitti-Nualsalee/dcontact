@@ -10,8 +10,8 @@
  * - takeover must send `expectedLeaseId`, is forbidden during work, and a pending offer is returned to the queue + audit
  * - #1340 exception: a lease whose heartbeat ran out and whose only work is wrap-up (nobody can finish it, the place is gone)
  *   can be taken over by the same user from another surface; the wrap-ups follow the agent (they are bound to the agent)
- * - right after an API start a lease that just ran out is not expired yet (`WORK_SESSION_RECOVERY_MS`); taking the place
- *   from another surface does not wait for that
+ * - right after an API start a lease that just ran out is still held (`WORK_SESSION_RECOVERY_MS`); moving the
+ *   work to another surface meanwhile is the usual confirmed takeover
  * - released or expired while idle = presence becomes OFFLINE (the router stops sending work)
  */
 import { randomUUID } from 'node:crypto';
@@ -153,6 +153,7 @@ type LeaseRow = {
   surface: string;
   host_origin: string | null;
   acquired_at: Date;
+  heartbeat_at: Date;
   expires_at: Date;
 };
 
@@ -192,7 +193,6 @@ export function parseWorkSessionRequest(body: unknown): WorkSessionRequest {
 export class WorkSessionLeases {
   private readonly now: () => Date;
   private readonly id: () => string;
-  private readonly recoveryUntil: number;
   /** signals waiting to be sent after the commit of each transaction — rollback = not sent */
   private readonly afterCommit = new WeakMap<Tx, Array<() => void>>();
 
@@ -214,9 +214,6 @@ export class WorkSessionLeases {
   ) {
     this.now = options.now ?? (() => new Date());
     this.id = options.id ?? randomUUID;
-    this.recoveryUntil = options.startedAt
-      ? options.startedAt.getTime() + WORK_SESSION_RECOVERY_MS
-      : 0;
   }
 
   /**
@@ -256,10 +253,11 @@ export class WorkSessionLeases {
         surface: open.surface,
         host_origin: open.hostOrigin,
         acquired_at: open.acquiredAt,
+        heartbeat_at: open.heartbeatAt,
         expires_at: open.expiresAt,
       };
       const work = await this.workOf(tx, actor);
-      return this.lapsed(row, busyOf(work)) ? null : this.holder(row, work);
+      return this.gone(row, busyOf(work)) ? null : this.holder(row, work);
     });
     return { enforced, holder: current };
   }
@@ -285,7 +283,7 @@ export class WorkSessionLeases {
             open.surface === 'embedded' &&
             open.host_origin === request.hostOrigin &&
             // an idle lease that ran out is not revived, as a late heartbeat is not
-            !this.lapsed(open, busy)
+            !this.gone(open, busy)
           ) {
             const view = await this.resume(tx, open);
             this.diagnose({
@@ -295,7 +293,7 @@ export class WorkSessionLeases {
             });
             return view;
           }
-          if (!this.lapsed(open, busy))
+          if (!this.gone(open, busy))
             throw new WorkSessionError('WORK_SESSION_HELD', this.holder(open, work));
           await this.close(tx, actor, open, 'expired', correlationId);
         }
@@ -415,7 +413,8 @@ export class WorkSessionLeases {
 
   /**
    * heartbeat of the socket bound to the lease — renews while active; a lease that was moved/released/expired answers with that state
-   * a heartbeat that arrives later than the TTL while idle counts as expired (not revived)
+   * a heartbeat that arrives later than the TTL while idle counts as expired (not revived),
+   * except right after an API start (`recovering`)
    */
   async heartbeat(
     actor: WorkSessionActor,
@@ -444,7 +443,7 @@ export class WorkSessionLeases {
           await this.close(tx, actor, open, 'origin_revoked', correlationId);
           return { status: 'REVOKED' as const, reason: 'origin_revoked' as const };
         }
-        if (this.lapsed(open, busy) && !this.recovering(open)) {
+        if (this.gone(open, busy)) {
           await this.close(tx, actor, open, 'expired', correlationId);
           return { status: 'EXPIRED' as const };
         }
@@ -556,8 +555,7 @@ export class WorkSessionLeases {
         const closed = await this.transaction(actor, async (tx) => {
           const open = await this.lockOpen(tx, actor);
           if (!open || open.id !== lease.id) return false;
-          if (this.recovering(open)) return false;
-          if (!this.lapsed(open, await this.busy(tx, actor))) return false;
+          if (!this.gone(open, await this.busy(tx, actor))) return false;
           await this.close(tx, actor, open, 'expired', `sweep:${lease.id}`);
           return true;
         });
@@ -619,7 +617,7 @@ export class WorkSessionLeases {
   /** locks the row of a lease that has not been released — requests of the same agent queue here */
   private async lockOpen(tx: Tx, actor: WorkSessionActor): Promise<LeaseRow | null> {
     const rows = await tx.$queryRaw<LeaseRow[]>(Prisma.sql`
-      SELECT id, surface, host_origin, acquired_at, expires_at
+      SELECT id, surface, host_origin, acquired_at, heartbeat_at, expires_at
       FROM agent_work_session_leases
       WHERE tenant_id = ${actor.tenantId}::uuid AND user_id = ${actor.userId}::uuid
         AND released_at IS NULL
@@ -689,15 +687,19 @@ export class WorkSessionLeases {
     return lease.expires_at.getTime() <= this.now().getTime();
   }
 
-  private lapsed(lease: LeaseRow, busy: boolean): boolean {
-    return !busy && this.expired(lease);
+  /** ran out while idle, and nobody is waited for: the place is free */
+  private gone(lease: LeaseRow, busy: boolean): boolean {
+    return !busy && this.expired(lease) && !this.recovering(lease);
   }
 
-  /** ran out while the API was away, and the page may still be on its way back */
+  /** ran out while the API was away, and the page has not been back since: it may still be on its way */
   private recovering(lease: LeaseRow): boolean {
+    const { startedAt } = this.options;
+    if (!startedAt || lease.heartbeat_at >= startedAt) return false;
     const now = this.now().getTime();
     return (
-      now < this.recoveryUntil && now - lease.expires_at.getTime() <= WORK_SESSION_RECOVERY_LAPSE_MS
+      now < startedAt.getTime() + WORK_SESSION_RECOVERY_MS &&
+      now - lease.expires_at.getTime() <= WORK_SESSION_RECOVERY_LAPSE_MS
     );
   }
 
@@ -995,6 +997,7 @@ export class WorkSessionLeases {
           surface: open.surface,
           host_origin: open.hostOrigin,
           acquired_at: open.acquiredAt,
+          heartbeat_at: open.heartbeatAt,
           expires_at: open.expiresAt,
         },
         await this.workOf(tx, actor),

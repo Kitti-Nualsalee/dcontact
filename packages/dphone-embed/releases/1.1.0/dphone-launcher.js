@@ -26,14 +26,19 @@ class h {
     this.options = t;
   }
   ready = null;
-  activeCall = !1;
+  /** interaction id of the call being talked on */
+  activeCall = null;
   queue = [];
   calls = /* @__PURE__ */ new Map();
   get capabilities() {
     return this.ready?.capabilities ?? null;
   }
   get hasActiveCall() {
-    return this.activeCall;
+    return this.activeCall !== null;
+  }
+  /** word about an earlier call may come late, while the next one is being talked on */
+  over(t) {
+    this.activeCall === t && (this.activeCall = null);
   }
   /** handler of `message` on the host's window — returns true when it is a message from this dphone */
   handle(t) {
@@ -48,10 +53,10 @@ class h {
         for (const i of this.queue.splice(0)) this.post(i);
         break;
       case "dphone.screenpop":
-        (e.callState === "ACTIVE" || e.callState === "HELD") && (this.activeCall = !0), e.callState === "ENDED" && (this.activeCall = !1), this.options.emit("screenpop", e);
+        (e.callState === "ACTIVE" || e.callState === "HELD") && (this.activeCall = e.interactionId), e.callState === "ENDED" && this.over(e.interactionId), this.options.emit("screenpop", e);
         break;
       case "dphone.activity":
-        this.activeCall = !1, this.activity(e);
+        this.over(e.interactionId), this.activity(e);
         break;
       case "dphone.call.result": {
         this.options.emit("callresult", e);
@@ -60,7 +65,7 @@ class h {
         break;
       }
       case "dphone.call.ended":
-        this.activeCall = !1, this.options.emit("callended", e);
+        this.over(e.interactionId), this.options.emit("callended", e);
         break;
       case "dphone.error": {
         this.options.emit("error", e);
@@ -98,7 +103,7 @@ class h {
   }
 }
 const a = "dphone-launcher";
-class p extends Event {
+class u extends Event {
   constructor(t, n) {
     super(t), this.detail = n;
   }
@@ -107,7 +112,7 @@ class p extends Event {
     this.pending.push(t);
   }
 }
-const u = {
+const p = {
   ready: "ready",
   screenpop: "screenpop",
   activity: "activity",
@@ -159,7 +164,7 @@ class y extends HTMLElement {
       target: () => e.contentWindow,
       requestId: () => crypto.randomUUID(),
       emit: (o, l) => {
-        const r = new p(u[o], l);
+        const r = new u(p[o], l);
         return this.dispatchEvent(r), r.pending;
       }
     });
@@ -169,5 +174,5 @@ typeof customElements < "u" && !customElements.get(a) && customElements.define(a
 export {
   a as DPHONE_LAUNCHER_TAG,
   y as DphoneLauncherElement,
-  p as DphoneLauncherEvent
+  u as DphoneLauncherEvent
 };

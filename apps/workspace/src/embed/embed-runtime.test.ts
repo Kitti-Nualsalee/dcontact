@@ -226,6 +226,31 @@ test('a call that ends before the dial is answered is told after `dialing`; an o
   assert.deepEqual(endings(r.sent).at(-1), ['h2', 'int-2', 'no_answer']);
   await third;
 
+  // the Agent already has the next call: the host is told, but no prompt takes the keyboard from it
+  const busy = dialling();
+  busy.rt.setLease('lease-1');
+  busy.rt.prefillFromHost(call('h1'));
+  await busy.rt.dial();
+  busy.rt.onCallEvent({ type: 'offered', interaction: live });
+  busy.rt.onCallEvent({
+    type: 'dial.ended',
+    interaction: live,
+    outcome: 'no_answer',
+    superseded: true,
+  });
+  assert.deepEqual(endings(busy.sent), [['h1', 'int-1', 'no_answer']]);
+  assert.equal(busy.rt.state.phase, 'idle');
+
+  // reloaded during the call, and a dial made after that: the call is not given that request
+  const later = dialling();
+  later.rt.setLease('lease-1');
+  later.rt.onCallEvent({ type: 'offered', interaction: live });
+  later.rt.prefillFromHost(call('h9'));
+  await later.rt.dial();
+  later.rt.onCallEvent({ type: 'answered', interaction: live });
+  later.rt.onCallEvent({ type: 'dial.ended', interaction: live, outcome: 'connected' });
+  assert.deepEqual(endings(later.sent), [[undefined, 'int-1', 'connected']]);
+
   // reloaded during the call: the request is not known anymore
   const reloaded = runtime();
   reloaded.rt.setLease('lease-1');

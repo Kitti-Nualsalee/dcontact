@@ -218,6 +218,30 @@ test('#1359 hub on: the Agent hangs up while the customer is still ringing', asy
   );
 });
 
+test('#1359 hub on: the next queue call arrives with the end of the dial: the host is told, no prompt covers the call', async ({
+  page,
+}) => {
+  const { server, frame } = await setup(page, {
+    deviceHub: { devices: [DESKTOP], attachedDeviceId: DESKTOP.deviceId },
+  });
+  server.state = 'ASSIGNED';
+  server.dialled = '1991';
+  server.dialOutcome = 'NO_ANSWER';
+  await signIn(page, frame);
+  const call = frame.getByRole('status', { name: th('dphone:deviceHub.embedCall') });
+  await expect(call).toContainText('1991');
+  // the page never reads a moment without a call
+  server.interactionId = 'interaction-embed-2';
+  server.dialled = undefined;
+  await expect
+    .poll(async () => (await messages(page)).filter((m) => m.type === 'dphone.call.ended'))
+    .toEqual([
+      expect.objectContaining({ interactionId: 'interaction-embed-1', outcome: 'no_answer' }),
+    ]);
+  await expect(call).toContainText('081-234-5678');
+  await expect(frame.getByRole('region', { name: th('dphone:embedCall.label') })).toHaveCount(0);
+});
+
 test('#1359 hub on: the prompt gives way to the call, and an unanswered call is said and can be repeated', async ({
   page,
 }) => {

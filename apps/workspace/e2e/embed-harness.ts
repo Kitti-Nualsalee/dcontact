@@ -130,6 +130,8 @@ export async function setup(
     dialUnavailable: undefined as string | undefined,
     /** #1359 click-to-call is accepted: the work becomes an outgoing call to the number */
     dialAccepted: false,
+    /** another id than the default one = the next call */
+    interactionId: undefined as string | undefined,
     /** #1359 why the dialled call never connected; undefined = the server does not know the call */
     dialOutcome: undefined as string | undefined,
     authorization: new Set<string>(),
@@ -329,6 +331,7 @@ export async function setup(
               ? null
               : {
                   ...interaction(server.state),
+                  ...(server.interactionId ? { id: server.interactionId } : {}),
                   ...(server.dialled
                     ? {
                         direction: 'OUTBOUND',

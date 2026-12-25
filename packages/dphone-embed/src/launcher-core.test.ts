@@ -180,6 +180,9 @@ test('dphone.call.ended → callended, and the host page may be left without a w
     decisionId: 'd',
   });
   assert.equal(l.core.hasActiveCall, true);
+  // the end of an earlier call, told late
+  l.from({ v: 1, type: 'dphone.call.ended', interactionId: 'i0', outcome: 'busy' });
+  assert.equal(l.core.hasActiveCall, true);
   const ended = {
     v: 1,
     type: 'dphone.call.ended',
