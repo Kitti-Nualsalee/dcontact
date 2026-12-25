@@ -5,7 +5,8 @@
  * - a work-session lease has at most one active voice device; attaching or switching is refused while the Agent
  *   has voice work in hand (ASSIGNED/ACTIVE/WRAPUP), revokes the lease's SIP credential and is audited
  * - only the attached device receives the lease's SIP credential and call commands
- * - a device lost while the Agent is AVAILABLE and idle makes the Agent not ready (BREAK `voice_device_lost`)
+ * - a device lost while the Agent is AVAILABLE and idle makes the Agent not ready (BREAK `voice_device_lost`);
+ *   right after an API start it has `WORK_SESSION_RECOVERY_MS` to reconnect first, like the lease
  */
 import { randomUUID } from 'node:crypto';
 import { ConflictException, ForbiddenException } from '@nestjs/common';
@@ -24,7 +25,7 @@ import type {
   AgentSipCredentialLease,
   AgentSipCredentialService,
 } from './agent-sip-credentials.js';
-import type { SipRegistrationRevocationSink } from './work-session.js';
+import { WORK_SESSION_RECOVERY_MS, type SipRegistrationRevocationSink } from './work-session.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -176,6 +177,8 @@ export class VoiceDeviceStore {
     private readonly options: {
       sipCredentials: AgentSipCredentialService;
       sipRegistrations?: SipRegistrationRevocationSink;
+      /** when the process started, for `WORK_SESSION_RECOVERY_MS`; absent = no recovery time */
+      startedAt?: Date;
       now?: () => Date;
       id?: () => string;
     },
@@ -332,9 +335,16 @@ export class VoiceDeviceStore {
     });
   }
 
-  /** devices whose instance stopped without closing them (crash): treated like a closed socket */
+  /**
+   * devices whose instance stopped without closing them (crash): treated like a closed socket.
+   * Right after an API start a device last seen before it is still waited for: nothing answered it meanwhile
+   */
   async sweep(): Promise<Array<VoiceDeviceActor & { deviceId: string }>> {
-    const cutoff = new Date(this.now().getTime() - DEVICE_HEARTBEAT_TIMEOUT_MS);
+    const now = this.now().getTime();
+    const cutoff = new Date(now - DEVICE_HEARTBEAT_TIMEOUT_MS);
+    const { startedAt } = this.options;
+    const recovering = startedAt && now < startedAt.getTime() + WORK_SESSION_RECOVERY_MS;
+    const lastSeenAt = { lt: cutoff, ...(recovering ? { gte: startedAt } : {}) };
     const tenants = await this.database.tenant.findMany({
       where: { lifecycleStatus: 'ACTIVE' },
       select: { id: true },
@@ -343,7 +353,7 @@ export class VoiceDeviceStore {
     for (const tenant of tenants) {
       const stale = await withTenantDatabaseTransaction(this.database, tenant.id, (tx) =>
         tx.agentVoiceDevice.findMany({
-          where: { tenantId: tenant.id, connectionId: { not: null }, lastSeenAt: { lt: cutoff } },
+          where: { tenantId: tenant.id, connectionId: { not: null }, lastSeenAt },
           select: { id: true, userId: true, connectionId: true },
         }),
       );
