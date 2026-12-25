@@ -8918,6 +8918,9 @@ model FlowSurveyResponse {
   flowVersionId   String   @map("flow_version_id") @db.Uuid
   runId           String   @map("run_id") @db.Uuid
   nodeId          String   @map("node_id")
+  /// the subflow the step is in; null in the flow itself
+  nodeFlowId        String?  @map("node_flow_id") @db.Uuid
+  nodeFlowVersionId String?  @map("node_flow_version_id") @db.Uuid
   channel         String
   kind            String
   score           Int?     @db.SmallInt
@@ -8925,13 +8928,14 @@ model FlowSurveyResponse {
   scoreNormalized Int?     @map("score_normalized") @db.SmallInt
   queueId         String?  @map("queue_id") @db.Uuid
   agentId         String?  @map("agent_id") @db.Uuid
-  /// sha256 of the customer asked; never a number or a name
+  /// HMAC-SHA256 of the customer asked (secret FLOW_SURVEY_KEY_SECRET); never a number or a name
   contactKey      String?  @map("contact_key")
   askedAt         DateTime @default(now()) @map("asked_at") @db.Timestamptz(3)
 
   @@id([tenantId, id])
   @@index([tenantId, askedAt(sort: Desc)], map: "flow_survey_responses_asked_idx")
   @@index([tenantId, flowId, askedAt(sort: Desc)], map: "flow_survey_responses_flow_idx")
+  @@index([tenantId, interactionId], map: "flow_survey_responses_interaction_idx")
   @@map("flow_survey_responses")
 }
 

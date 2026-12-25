@@ -13,6 +13,9 @@ import type {
   ManagedVoiceDirectPort,
 } from './managed-voice-contracts.js';
 
+// #1372 6g a flow survey keys its customers with this secret; without it no survey is asked
+process.env.FLOW_SURVEY_KEY_SECRET ??= 'flow-survey-integration-test-secret-0123456789';
+
 const applicationUrl =
   process.env.APPLICATION_DATABASE_URL ??
   'postgresql://dcontact_app:dcontact_app@localhost:5433/dcontact?schema=public';
@@ -1826,8 +1829,8 @@ test('#1372 6f a call looks a data table up by the digits the caller entered', a
   assert.equal(run.vars.vip, true);
 });
 
-test('#1372 6g a call answers a survey with a key and the score is kept for the team', async (t) => {
-  const f = await fixture(t, { agent: true });
+/** #1372 6g the tenant's flow becomes: a survey, then a clip for each of its exits */
+async function useSurveyFlow(f: Awaited<ReturnType<typeof fixture>>) {
   const edge = (nodeId: string, portId: string, target: string) => ({
     edgeId: `${nodeId}_${portId}`,
     source: { nodeId, portId },
@@ -1868,6 +1871,11 @@ test('#1372 6g a call answers a survey with a key and the score is kept for the 
   await f.owner.$executeRaw`UPDATE flow_versions SET document=${JSON.stringify(main)}::jsonb,
     compiled=${JSON.stringify((compiled as { compiled: object }).compiled)}::jsonb
     WHERE tenant_id=${f.tenantId}::uuid`;
+}
+
+test('#1372 6g a call answers a survey with a key and the score is kept for the team', async (t) => {
+  const f = await fixture(t, { agent: true });
+  await useSurveyFlow(f);
   await f.created();
   await f.press('5');
   assert.deepEqual(clipsOf(f.line.at(-1)), [f.clips.bye]);
@@ -1878,4 +1886,15 @@ test('#1372 6g a call answers a survey with a key and the score is kept for the 
   assert.equal(rows[0]!.channel, 'VOICE');
   assert.equal(rows[0]!.score, 5);
   assert.equal(rows[0]!.scoreNormalized, 100);
+});
+
+test('#1372 6g a caller who hangs up while asked is kept as not answered', async (t) => {
+  const f = await fixture(t, { agent: true });
+  await useSurveyFlow(f);
+  await f.created();
+  await f.runtime.handle({ ...f.call, type: 'call.hangup' });
+  const rows = await f.owner.flowSurveyResponse.findMany({ where: { tenantId: f.tenantId } });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.score, null);
+  assert.equal(rows[0]!.channel, 'VOICE');
 });

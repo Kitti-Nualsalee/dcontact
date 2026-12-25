@@ -258,6 +258,8 @@ export interface FlowEnvironment {
   readonly surveyAskedAt?: string | null;
   /** #1372 6g 0-99, drawn by the host: a SURVEY asks when it is below the step's `samplePercent` (0 when left out) */
   readonly surveyRoll?: number;
+  /** #1372 6g the host cannot tell customers apart safely (no key secret): a SURVEY asks nobody */
+  readonly surveyUnavailable?: boolean;
 }
 
 export type FlowEvent =
@@ -358,6 +360,8 @@ export type FlowEffect =
       readonly kind: 'CSAT';
       readonly score: number | null;
       readonly scale: typeof SURVEY_SCALE_MAX;
+      /** the subflow the step is in, when it is not in the run's own flow */
+      readonly subflow?: { readonly flowId: string; readonly versionId: string };
     }
   | {
       readonly type: 'message';
@@ -527,7 +531,7 @@ class Execution {
   constructor(
     readonly root: CompiledFlowV1,
     run: FlowRunState,
-    readonly env: FlowEnvironment,
+    public env: FlowEnvironment,
   ) {
     this.run = {
       ...run,
@@ -697,7 +701,12 @@ class Execution {
       this.continueFrom(wait.nodeId, () => this.take(node, 'next'));
       // the caller already knows the menu: the key answers it, and its prompt is not played
       const next = this.run.wait;
-      if (next?.kind === 'INPUT' && this.digit(key)) {
+      // a survey's question is always heard: a key that skipped the message before it is not a score
+      if (
+        next?.kind === 'INPUT' &&
+        this.compiled.nodes[next.nodeId]?.type !== 'SURVEY' &&
+        this.digit(key)
+      ) {
         const skipped = (effect: FlowEffect) =>
           (effect.type === 'play' || effect.type === 'playback.stop') &&
           effect.token === next.token;
@@ -1219,6 +1228,10 @@ class Execution {
           this.trace({ nodeId, type: node.type, note: 'survey-suppressed' });
           return this.take(node, 'skipped');
         }
+        if (this.env.surveyUnavailable) {
+          this.trace({ nodeId, type: node.type, note: 'survey-unavailable' });
+          return this.take(node, 'skipped');
+        }
         if ((this.env.surveyRoll ?? 0) >= config.samplePercent) {
           this.trace({ nodeId, type: node.type, note: 'survey-not-sampled' });
           return this.take(node, 'skipped');
@@ -1374,16 +1387,24 @@ class Execution {
     const config = node.config as SurveyConfig;
     const matched = SURVEY_SCORE_PORT.exec(port);
     const score = matched ? Number(matched[1]) : null;
-    this.effects.push({
-      type: 'survey',
-      nodeId: node.nodeId,
-      kind: config.kind,
-      score,
-      scale: SURVEY_SCALE_MAX,
-    });
+    this.recordSurvey(node, score);
     if (score === null) return this.leave(node, 'noAnswer');
     if (config.assign) this.assign(config.assign, score);
     return this.leave(node, 'answered', score);
+  }
+
+  /** every question asked is kept, answered or not; a later SURVEY of this run counts it too */
+  recordSurvey(node: CompiledFlowNode, score: number | null): void {
+    const link = activeLink(this.root, this.run);
+    this.effects.push({
+      type: 'survey',
+      nodeId: node.nodeId,
+      kind: (node.config as SurveyConfig).kind,
+      score,
+      scale: SURVEY_SCALE_MAX,
+      ...(link ? { subflow: { flowId: link.flowId, versionId: link.versionId } } : {}),
+    });
+    this.env = { ...this.env, surveyAskedAt: this.at };
   }
 
   private condition(node: CompiledFlowNode): string {
@@ -1525,6 +1546,18 @@ function scopes(
  * #1372 6e the flow whose nodes run now: `root` itself, or the subflow the run is inside of. Null when the run is
  * inside a subflow `root` was not linked with.
  */
+/** #1372 6g the subflow link the run is in now; undefined in the run's own flow */
+function activeLink(root: CompiledFlowV1, run: Pick<FlowRunState, 'frames'>) {
+  let flow = root;
+  let link: NonNullable<CompiledFlowV1['subflows']>[string] | undefined;
+  for (const frame of run.frames ?? []) {
+    link = flow.subflows?.[frame.nodeId];
+    if (!link || link.flowId !== frame.flowId) return undefined;
+    flow = link.compiled;
+  }
+  return link;
+}
+
 export function activeFlow(
   root: CompiledFlowV1,
   run: Pick<FlowRunState, 'frames'>,
@@ -1681,6 +1714,10 @@ export function step(
       type: 'EVENT',
       note: 'abandoned',
     });
+    // #1372 6g a customer who leaves while asked has not answered: the question still counts
+    const asking =
+      run.wait?.kind === 'INPUT' ? execution.compiled.nodes[run.wait.nodeId] : undefined;
+    if (asking?.type === 'SURVEY') execution.recordSurvey(asking, null);
     // the participant is told the customer left; nothing else goes out
     execution.endSession('CUSTOMER_LEFT');
     execution.finish('ENDED', { kind: 'ABANDONED', nodeId: run.nodeId });

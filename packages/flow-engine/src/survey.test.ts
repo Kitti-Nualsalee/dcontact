@@ -3,6 +3,7 @@ import test from 'node:test';
 import { compileFlow, type CompiledFlowV1 } from './compile.js';
 import { FLOW_NODE_TYPES_BY_FAMILY, type FlowDocumentV1 } from './document.js';
 import { startRun, step, type FlowEffect, type FlowEnvironment } from './engine.js';
+import { linkSubflows } from './subflow.js';
 
 const NOW = new Date('2026-12-25T03:00:00.000Z');
 const ASK = 'bbbbbbbb-0000-4000-8000-000000000001';
@@ -217,4 +218,137 @@ test('#1372 6g a call asks with keys 1-5 after the prompt; another key asks agai
     { type: 'survey', nodeId: 'ask', kind: 'CSAT', score: 5, scale: 5 },
   ]);
   assert.equal(five.run.vars.score, 5);
+});
+
+test('#1372 6g a customer who leaves while asked is kept as not answered', () => {
+  const compiled = compile(surveyFlow());
+  const asked = start(compiled);
+  const left = step(compiled, asked.run, { type: 'abandon' }, { now: NOW });
+  assert.deepEqual(surveys(left.effects), [
+    { type: 'survey', nodeId: 'ask', kind: 'CSAT', score: null, scale: 5 },
+  ]);
+  // one who leaves before the question is not asked
+  const doc = surveyFlow();
+  const hello = { nodeId: 'hello', type: 'COLLECT', config: textAsk };
+  const before = compile({
+    ...doc,
+    nodes: [hello, ...doc.nodes],
+    edges: [
+      edge('start', 'next', 'hello'),
+      edge('hello', 'done', 'ask'),
+      edge('hello', 'noMatch', 'ask'),
+      edge('hello', 'timeout', 'ask'),
+      ...doc.edges.slice(1),
+    ],
+  } as unknown as FlowDocumentV1);
+  const waiting = start(before);
+  assert.deepEqual(
+    surveys(step(before, waiting.run, { type: 'abandon' }, { now: NOW }).effects),
+    [],
+  );
+});
+
+const textAsk = {
+  mode: 'TEXT',
+  prompt: { en: 'Your name?' },
+  assign: 'name',
+  timeoutSec: 60,
+  maxAttempts: 1,
+};
+
+test('#1372 6g a key that skips the message before a survey is not a score', () => {
+  const doc = surveyFlow('VOICE');
+  const GREETING = 'bbbbbbbb-0000-4000-8000-000000000003';
+  const compiled = compile({
+    ...doc,
+    nodes: [
+      { nodeId: 'hello', type: 'PLAY', config: { audio: { th: [GREETING] }, interruptible: true } },
+      ...doc.nodes,
+    ],
+    edges: [edge('start', 'next', 'hello'), edge('hello', 'next', 'ask'), ...doc.edges.slice(1)],
+  } as unknown as FlowDocumentV1);
+  const env = { now: NOW, promptDurationSec: { [ASK]: 3, [BYE]: 2, [GREETING]: 4 } };
+  const started = startRun(compiled, { language: 'th', system: { channel: 'VOICE' } }, env);
+  const pressed = step(compiled, started.run, { type: 'digit', inputId: 'k1', digit: '1' }, env);
+  assert.deepEqual(surveys(pressed.effects), []);
+  const question = pressed.effects.find((e) => e.type === 'play') as { clips: readonly string[] };
+  assert.deepEqual(question.clips, [ASK]);
+  assert.equal(pressed.run.vars.score, null);
+});
+
+test('#1372 6g a second survey in the same run counts the first question', () => {
+  const doc = surveyFlow('CHAT', { maxAttempts: 1 });
+  const second = { ...doc.nodes[0], nodeId: 'again' };
+  const compiled = compile({
+    ...doc,
+    nodes: [...doc.nodes, second],
+    edges: [
+      ...doc.edges.filter((e) => e.edgeId !== 'ask-noAnswer'),
+      edge('ask', 'noAnswer', 'again'),
+      edge('again', 'answered', 'thanks'),
+      edge('again', 'noAnswer', 'none'),
+      edge('again', 'skipped', 'skip'),
+    ],
+  } as unknown as FlowDocumentV1);
+  const asked = start(compiled);
+  const wait = asked.run.wait as { token: string; expiresAt: string };
+  const late = step(
+    compiled,
+    asked.run,
+    { type: 'timer', token: wait.token },
+    { now: new Date(wait.expiresAt) },
+  );
+  assert.equal(surveys(late.effects).length, 1);
+  assert.deepEqual(texts(late.effects), ['Skipped']);
+});
+
+test('#1372 6g a survey in a subflow names the subflow version it asked from', async () => {
+  const SURVEY_FLOW = 'bbbbbbbb-0000-4000-8000-0000000000ff';
+  const sub = {
+    ...surveyFlow(),
+    kind: 'SUBFLOW',
+    contract: { inputs: [], outputs: [] },
+  } as unknown as FlowDocumentV1;
+  const main = compile({
+    schemaVersion: 'FLOW_AUTHORING_V1',
+    family: 'CHAT',
+    variables: [],
+    trigger: { nodeId: 'start', type: 'TRIGGER' },
+    nodes: [
+      { nodeId: 'csat', type: 'SUBFLOW', config: { flowId: SURVEY_FLOW } },
+      { nodeId: 'end', type: 'END', config: { text: { en: 'Bye' } } },
+    ],
+    edges: [edge('start', 'next', 'csat'), edge('csat', 'done', 'end')],
+    settings: { fallbackNodeId: 'end' },
+  } as unknown as FlowDocumentV1);
+  const linked = await linkSubflows('bbbbbbbb-0000-4000-8000-0000000000aa', main, async () => ({
+    versionId: 'v-7',
+    compiled: compile(sub),
+  }));
+  assert.equal(linked.ok, true, JSON.stringify(linked));
+  const root = (linked as { compiled: CompiledFlowV1 }).compiled;
+  const asked = start(root);
+  const answered = step(
+    root,
+    asked.run,
+    { type: 'input', inputId: 'i1', text: '2', optionId: 'score2' },
+    { now: NOW },
+  );
+  assert.deepEqual(surveys(answered.effects), [
+    {
+      type: 'survey',
+      nodeId: 'ask',
+      kind: 'CSAT',
+      score: 2,
+      scale: 5,
+      subflow: { flowId: SURVEY_FLOW, versionId: 'v-7' },
+    },
+  ]);
+});
+
+test('#1372 6g a host that cannot key customers asks no survey', () => {
+  const compiled = compile(surveyFlow());
+  const off = start(compiled, { surveyUnavailable: true });
+  assert.deepEqual(texts(off.effects), ['Skipped']);
+  assert.equal(off.run.trace.find((entry) => entry.nodeId === 'ask')?.note, 'survey-unavailable');
 });

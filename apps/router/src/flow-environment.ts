@@ -1,5 +1,5 @@
 /** #1201, #1214: what every flow host loads for the engine, whatever the channel (ADR-042). */
-import { createHash, randomInt } from 'node:crypto';
+import { createHmac, randomInt } from 'node:crypto';
 import { Prisma } from '@d-contact/db';
 import {
   dataTableOf,
@@ -82,20 +82,30 @@ export async function loadDataTables(
 }
 
 /**
- * #1372 6g who a survey asks, as a hash: the contact the work is linked to, else the caller's number or the chat
- * thread. Null when the customer cannot be told apart (a hidden number): then nobody is held back
+ * #1372 6g the secret the survey's customer key is made with, kept outside the database: a plain hash of a phone
+ * number is undone by trying every number. Without it (or shorter than 32 bytes) a flow asks no survey
+ */
+export function surveyKeySecret(): string | null {
+  const secret = process.env.FLOW_SURVEY_KEY_SECRET;
+  return secret && Buffer.byteLength(secret, 'utf8') >= 32 ? secret : null;
+}
+
+/**
+ * #1372 6g who a survey asks, as a keyed hash: the contact the work is linked to, else the caller's number or the
+ * chat thread. Null when the customer cannot be told apart (a hidden number): then nobody is held back
  */
 export function surveyContactKey(
   tenantId: string,
   who: { contactId?: string | null; address?: string | null },
 ): string | null {
+  const secret = surveyKeySecret();
   const name = who.contactId
     ? `contact:${who.contactId.toLowerCase()}`
     : who.address
       ? `address:${who.address}`
       : null;
-  return name
-    ? createHash('sha256').update(`${tenantId.toLowerCase()}:${name}`).digest('hex')
+  return secret && name
+    ? createHmac('sha256', secret).update(`${tenantId.toLowerCase()}:${name}`).digest('hex')
     : null;
 }
 
@@ -108,8 +118,13 @@ export async function loadSurveyEnvironment(
   tenantId: string,
   asks: boolean | undefined,
   contactKey: string | null,
-): Promise<{ surveyAskedAt: string | null; surveyRoll: number } | Record<string, never>> {
+): Promise<
+  | { surveyAskedAt: string | null; surveyRoll: number }
+  | { surveyUnavailable: true }
+  | Record<string, never>
+> {
   if (!asks) return {};
+  if (!surveyKeySecret()) return { surveyUnavailable: true };
   let surveyAskedAt: string | null = null;
   if (contactKey) {
     const [last] = await tx.$queryRaw<{ asked_at: Date }[]>(Prisma.sql`
@@ -143,9 +158,11 @@ export async function recordSurveyResponse(
     effect.score === null ? null : Math.round(((effect.score - 1) / (effect.scale - 1)) * 100);
   await tx.$executeRaw(Prisma.sql`
     INSERT INTO flow_survey_responses (tenant_id, interaction_id, flow_id, flow_version_id, run_id, node_id,
-      channel, kind, score, scale, score_normalized, queue_id, agent_id, contact_key, asked_at)
+      node_flow_id, node_flow_version_id, channel, kind, score, scale, score_normalized, queue_id, agent_id,
+      contact_key, asked_at)
     VALUES (${input.tenantId}::uuid, ${input.interactionId}::uuid, ${input.flowId}::uuid,
-      ${input.flowVersionId}::uuid, ${input.runId}::uuid, ${effect.nodeId}, ${input.channel}, ${effect.kind},
+      ${input.flowVersionId}::uuid, ${input.runId}::uuid, ${effect.nodeId}, ${effect.subflow?.flowId ?? null}::uuid,
+      ${effect.subflow?.versionId ?? null}::uuid, ${input.channel}, ${effect.kind},
       ${effect.score}, ${effect.scale}, ${normalized}, ${input.queueId}::uuid, ${input.agentId}::uuid,
       ${input.contactKey}, ${input.now.toISOString()}::timestamptz)`);
 }

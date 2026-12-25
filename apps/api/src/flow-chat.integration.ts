@@ -11,6 +11,9 @@ import { WebchatHub } from './webchat-hub.js';
 import { WebchatService } from './webchat-service.js';
 import { saveWebchatWidget } from './webchat-widget.js';
 
+// #1372 6g a flow survey keys its customers with this secret; without it no survey is asked
+process.env.FLOW_SURVEY_KEY_SECRET ??= 'flow-survey-integration-test-secret-0123456789';
+
 const owner = new PrismaClient();
 // The application role does not bypass RLS, as in production.
 const application = new PrismaClient({
@@ -689,6 +692,8 @@ test('#1372 6g a chat survey asks with buttons 1-5 and keeps the score, not who 
   assert.equal(row.score, 4);
   assert.equal(row.scoreNormalized, 75);
   assert.match(row.contactKey ?? '', /^[0-9a-f]{64}$/);
+  assert.equal(row.nodeFlowId, null);
+  assert.equal(row.nodeFlowVersionId, null);
 
   // the next flow that asks this customer reads when they were asked
   const env = await withTenantDatabaseTransaction(application, f.tenantId, async (tx) =>
@@ -725,4 +730,18 @@ test('#1372 6g a chat survey nobody answers is kept as asked, without a score', 
   const [row] = await owner.flowSurveyResponse.findMany({ where: { tenantId: f.tenantId } });
   assert.equal(row?.score, null);
   assert.equal(row?.scoreNormalized, null);
+});
+
+test('#1372 6g without the key secret a chat survey asks nobody and keeps nothing', async () => {
+  const f = await fixture({ open: true, document: surveyFlow() });
+  const secret = process.env.FLOW_SURVEY_KEY_SECRET;
+  delete process.env.FLOW_SURVEY_KEY_SECRET;
+  try {
+    await f.visitor.send('hi');
+  } finally {
+    process.env.FLOW_SURVEY_KEY_SECRET = secret;
+  }
+  const state = await f.visitor.state();
+  assert.equal(state.messages.filter((m) => m.bot).at(-1)!.text, 'Skipped');
+  assert.equal(await owner.flowSurveyResponse.count({ where: { tenantId: f.tenantId } }), 0);
 });

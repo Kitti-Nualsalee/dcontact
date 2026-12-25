@@ -160,6 +160,17 @@ async function oneCustomer(tx: Tx, tenantId: string, contactIds: string[]): Prom
   return head?.state === 'AMBIGUOUS' ? null : customers[0]!;
 }
 
+/** one caller, one key: 0812…, 66812… and +66812… are the same number; one that does not parse is kept as dialled */
+function surveyPhone(caller: string): string {
+  try {
+    return normalizeC360Phone(/^66\d{8,9}$/.test(caller) ? `+${caller}` : caller, 'TH')
+      .normalizedValue;
+  } catch (error) {
+    if (error instanceof C360ContactPointError) return caller.trim();
+    throw error;
+  }
+}
+
 function callerOf(metadata: Prisma.JsonValue): string | null {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return null;
   const caller = (metadata as Record<string, unknown>).caller;
@@ -188,11 +199,14 @@ export async function surveyKeyOf(
   });
   if (!work) return null;
   const conversation = work.conversation;
+  const caller = conversation ? null : callerOf(work.metadata);
   const address = conversation
     ? `${conversation.channel}:${conversation.channelAccountId}:${conversation.externalThreadId}`
-    : callerOf(work.metadata);
+    : caller
+      ? `VOICE:${surveyPhone(caller)}`
+      : null;
   return surveyContactKey(tenantId, {
     contactId: work.contactId ?? conversation?.contactId ?? null,
-    address: address ? (conversation ? address : `VOICE:${address}`) : null,
+    address,
   });
 }
