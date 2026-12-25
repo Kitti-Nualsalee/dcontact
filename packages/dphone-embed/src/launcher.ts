@@ -14,7 +14,7 @@
  *
  * - the dphone origin comes from this file's own URL (`import.meta.url`) or the `origin` attribute — never `*`
  * - iframe `/dphone/embed?tenant=` with `allow="microphone; autoplay"` and a sandbox that includes `allow-popups`
- * - events: `ready`, `screenpop`, `activity` (auto ack once every `waitUntil` succeeds), `callresult`, `dphoneerror`
+ * - events: `ready`, `screenpop`, `activity` (auto ack once every `waitUntil` succeeds), `callresult`, `callended`, `dphoneerror`
  */
 import { LauncherCore, type CallOptions, type LauncherEvents } from './launcher-core.js';
 import type { CallResultMessage } from './protocol.js';
@@ -42,6 +42,7 @@ const EVENT_NAMES: Record<keyof LauncherEvents, string> = {
   screenpop: 'screenpop',
   activity: 'activity',
   callresult: 'callresult',
+  callended: 'callended',
   // the DOM's `error` already has its meaning (load failure), so the name is separated
   error: 'dphoneerror',
 };

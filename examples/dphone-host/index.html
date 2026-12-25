@@ -90,6 +90,11 @@
         document.getElementById('screenpop').textContent = JSON.stringify(event.detail, null, 2);
       });
 
+      // `call()` resolves when the call starts; how it ended comes later, also for a redial the agent made in dphone
+      dphone.addEventListener('callended', (event) => {
+        document.getElementById('call-result').textContent = `Call ended: ${event.detail.outcome}`;
+      });
+
       // record the activity idempotently with interactionId; the launcher acks when the promise succeeds
       dphone.addEventListener('activity', (event) => {
         event.waitUntil(

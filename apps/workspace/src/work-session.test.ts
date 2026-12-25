@@ -194,7 +194,7 @@ test('acquire → heartbeat every 20 seconds over WS → lease.revoked (takeover
   assert.deepEqual(phases.slice(0, 3), ['checking', 'acquiring', 'held']);
 });
 
-test('lease.expired and WS close 4409 = expired; WS dropped past the TTL while idle counts as self-expired, but not while there is work', async () => {
+test('lease.expired and WS close 4409 = expired; WS dropped past the TTL and the grace while idle counts as self-expired, but not while there is work', async () => {
   let busy = false;
   const expired = setup({ busy: () => busy });
   await expired.client.start({ autoAcquire: true });
@@ -217,7 +217,7 @@ test('lease.expired and WS close 4409 = expired; WS dropped past the TTL while i
   const silent = setup({ busy: () => busy });
   await silent.client.start({ autoAcquire: true });
   busy = true;
-  await silent.clock.advance(120_000);
+  await silent.clock.advance(180_000);
   assert.equal(silent.client.current().phase, 'held');
   busy = false;
   await silent.clock.advance(20_000);
@@ -626,4 +626,26 @@ test('#1340 canMoveFrom: free of work, or lapsed with only wrap-ups left', () =>
   assert.equal(canMoveFrom({ ...holderA, busy: true }), false);
   assert.equal(canMoveFrom({ ...holderA, busy: true, lapsed: true }), false);
   assert.equal(canMoveFrom({ ...holderA, busy: true, lapsed: true, takeoverable: true }), true);
+});
+
+test('an API that is away for longer than the TTL: the idle lease waits a minute more and the server decides', async () => {
+  const { clock, client } = setup();
+  await client.start({ autoAcquire: true });
+  client.handleSocketClosed(1006);
+  await clock.advance(100_000);
+  assert.equal(client.current().phase, 'held');
+  // back in time: the server still has the lease
+  const sent: unknown[] = [];
+  client.attachSocket({ send: (message) => void sent.push(message) });
+  client.handleSocketEvent({
+    type: 'lease.active',
+    leaseId: 'lease-new',
+    expiresAt: new Date(clock.now() + 60_000).toISOString(),
+  });
+  await clock.advance(20_000);
+  assert.deepEqual(sent, [{ type: 'lease:heartbeat', leaseId: 'lease-new' }]);
+  // away again, and not back in time
+  client.handleSocketClosed(1006);
+  await clock.advance(100_000);
+  assert.deepEqual(client.current(), { phase: 'standby', holder: null, loss: 'expired' });
 });

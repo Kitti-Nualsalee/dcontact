@@ -28,10 +28,67 @@ export interface ClickToCallCancelCommandPublisher {
   }): Promise<void>;
 }
 
+/** why a dialled call never reached the customer, as far as the line can tell */
+export const DIAL_OUTCOMES = ['NO_ANSWER', 'BUSY', 'UNREACHABLE', 'CANCELLED'] as const;
+export type DialOutcome = (typeof DIAL_OUTCOMES)[number];
+
+const OUTCOME_OF_CAUSE: Record<string, DialOutcome> = {
+  NO_ANSWER: 'NO_ANSWER',
+  NO_USER_RESPONSE: 'NO_ANSWER',
+  ALLOTTED_TIMEOUT: 'NO_ANSWER',
+  USER_BUSY: 'BUSY',
+  UNALLOCATED_NUMBER: 'UNREACHABLE',
+  INVALID_NUMBER_FORMAT: 'UNREACHABLE',
+  NUMBER_CHANGED: 'UNREACHABLE',
+  SUBSCRIBER_ABSENT: 'UNREACHABLE',
+  USER_NOT_REGISTERED: 'UNREACHABLE',
+  ORIGINATOR_CANCEL: 'CANCELLED',
+};
+
+/** a cause that may be the route or the carrier (rejected, no route, congestion) says nothing about the customer */
+export function dialOutcomeOf(bridgeCause: string | undefined): DialOutcome | undefined {
+  return bridgeCause && Object.hasOwn(OUTCOME_OF_CAUSE, bridgeCause)
+    ? OUTCOME_OF_CAUSE[bridgeCause]
+    : undefined;
+}
+
+/**
+ * How a click-to-call of this Agent that never connected ended. `outcome` null = the line did not say why;
+ * the answer itself is null when the Agent has no such call
+ */
+export async function readDialOutcome(
+  database: PrismaClient,
+  actor: { tenantId: string; userId: string },
+  interactionId: string,
+): Promise<{ outcome: DialOutcome | null } | null> {
+  return withTenantDatabaseTransaction(database, actor.tenantId, async (tx) => {
+    const interaction = await tx.interaction.findFirst({
+      where: {
+        tenantId: actor.tenantId,
+        id: interactionId,
+        agentId: actor.userId,
+        state: 'ABANDONED',
+      },
+      select: {
+        metadata: true,
+        events: {
+          where: { type: 'interaction.abandoned' },
+          orderBy: { id: 'desc' },
+          take: 1,
+          select: { payload: true },
+        },
+      },
+    });
+    if (!interaction || !isClickToCall(interaction.metadata)) return null;
+    const outcome = (interaction.events[0]?.payload as { outcome?: unknown } | undefined)?.outcome;
+    return { outcome: DIAL_OUTCOMES.find((known) => known === outcome) ?? null };
+  });
+}
+
 type Step =
   | { type: 'answered'; at: Date }
   /** `recovered`: the line was found gone later, so `at` is not when the call ended */
-  | { type: 'ended'; at: Date; reason: string; recovered?: boolean };
+  | { type: 'ended'; at: Date; reason: string; recovered?: boolean; outcome?: DialOutcome };
 
 /** whether the metadata of an interaction says click-to-call dialled it */
 export function isClickToCall(metadata: unknown): boolean {
@@ -62,7 +119,7 @@ export class ClickToCallLifecycle {
     type: string;
     tenantId: string;
     occurredAt: string;
-    payload: Pick<TelephonyCallEvent, 'callUuid' | 'deliveryId' | 'recovered'>;
+    payload: Pick<TelephonyCallEvent, 'callUuid' | 'deliveryId' | 'recovered' | 'bridgeCause'>;
   }): Promise<void> {
     if (event.type !== 'call.answered' && event.type !== 'call.hangup') return;
     const { deliveryId, callUuid } = event.payload;
@@ -86,6 +143,7 @@ export class ClickToCallLifecycle {
             at,
             reason: event.payload.recovered ? 'CALL_EVENT_LOST' : 'CALL_ENDED',
             recovered: event.payload.recovered === true,
+            outcome: dialOutcomeOf(event.payload.bridgeCause),
           },
     );
   }
@@ -273,7 +331,10 @@ export class ClickToCallLifecycle {
         where: { id: interactionId },
         data: { state: 'ABANDONED', endedAt: step.at },
       });
-      await event('interaction.abandoned', { reason: step.reason });
+      await event('interaction.abandoned', {
+        reason: step.reason,
+        ...(step.outcome ? { outcome: step.outcome } : {}),
+      });
       // only the reservation this call made is given back: a state chosen or set meanwhile stays
       const latest = await latestState();
       if (latest?.state !== 'RESERVED' || latest.reason !== interactionId) return true;

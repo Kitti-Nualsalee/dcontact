@@ -540,6 +540,7 @@ const embedOrigins = new EmbedOriginService(prisma, {
   },
 });
 const workSessionLeases = new WorkSessionLeases(prisma, {
+  startedAt: new Date(),
   signals: {
     signal: (tenantId, userId, signal) =>
       void leaseSignals.forward?.signalLease(tenantId, userId, signal),

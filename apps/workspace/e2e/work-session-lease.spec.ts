@@ -185,8 +185,14 @@ const snapshot = {
 };
 
 /** one browser (a new context) — the same media stub as `fixtures.ts` */
-async function openAgent(browser: Browser, server: LeaseServer, label: string) {
+async function openAgent(
+  browser: Browser,
+  server: LeaseServer,
+  label: string,
+  options: { clock?: boolean } = {},
+) {
   const context = await browser.newContext();
+  if (options.clock) await context.clock.install();
   await context.addInitScript(() => {
     class TestMediaTrack extends EventTarget {
       stop() {}
@@ -358,11 +364,14 @@ test('#1340: an idle lease that runs out while the socket cannot come back is no
   const server = new LeaseServer();
   server.ttlMs = 4_000;
   server.heartbeatSeconds = 1;
-  const a = await openAgent(browser, server, 'A');
+  const a = await openAgent(browser, server, 'A', { clock: true });
   await expect(owner(a)).toHaveText(th('workspace:lease.chip.held'));
   await expect.poll(() => server.open('A').length).toBe(1);
   server.socket = 'down';
   await drop(server);
+  // past the 4 s TTL: the server may still take it back, so the page waits a minute more
+  await expect(owner(a)).toHaveText(th('workspace:lease.chip.away'), { timeout: 10_000 });
+  await a.clock.fastForward(65_000);
   await expect(a.getByText(th('workspace:lease.loss.expired'))).toBeVisible({ timeout: 10_000 });
   await expect(owner(a)).toHaveText(th('workspace:lease.chip.standby'));
   await a.context().close();

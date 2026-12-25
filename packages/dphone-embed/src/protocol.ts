@@ -79,6 +79,25 @@ export interface CallResultMessage {
   decisionId?: string;
 }
 
+export type DialOutcome =
+  | 'connected' // the customer answered and the call is over; `dphone.activity` follows after wrap-up
+  | 'no_answer'
+  | 'busy'
+  | 'unreachable' // the number does not exist or is not reachable
+  | 'cancelled' // the agent hung up before the customer answered
+  | 'not_connected'; // the line did not say why
+
+/** a call that `dphone.call.result` reported as `dialing` has ended */
+export interface CallEndedMessage {
+  v: 1;
+  type: 'dphone.call.ended';
+  /** the request that was dialled; absent when dphone was reloaded during the call */
+  requestId?: string;
+  /** the same id as in `dphone.activity` */
+  interactionId: string;
+  outcome: DialOutcome;
+}
+
 export interface ActivityMessage {
   v: 1;
   type: 'dphone.activity';
@@ -106,7 +125,12 @@ export interface DphoneErrorMessage {
 }
 
 export type DphoneToHostMessage =
-  DphoneReadyMessage | ScreenPopMessage | CallResultMessage | ActivityMessage | DphoneErrorMessage;
+  | DphoneReadyMessage
+  | ScreenPopMessage
+  | CallResultMessage
+  | CallEndedMessage
+  | ActivityMessage
+  | DphoneErrorMessage;
 
 // ---------- host → dphone ----------
 

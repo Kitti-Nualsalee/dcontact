@@ -7,6 +7,7 @@ import { WorkspaceShellSlot } from './shell/workspace-shell-slots.js';
 import { createPortal } from 'react-dom';
 import { WorkspaceChatCallSlot } from './shell/workspace-chat-call-slot.js';
 import { ExternalPhoneControlPanel } from './external-phone-control-panel.js';
+import { dialOutcomeKey, readDialOutcome, type DialOutcome } from './dial-outcome.js';
 import { DeviceHubPanel } from './devices/device-hub-panel.js';
 import type { MobileSetup } from './devices/mobile-setup.js';
 import { deviceReadiness as readinessOf, type DeviceReadiness } from './devices/device-api.js';
@@ -245,8 +246,15 @@ export interface WorkspaceAppProps {
 export type WorkspaceCallInteraction = NonNullable<AgentWorkspaceSnapshot['interaction']>;
 export type WorkspaceCallEvent =
   | { type: 'offered' | 'answered'; interaction: WorkspaceCallInteraction }
-  // #1359: a call the Agent dialled ended and the customer was never connected
-  | { type: 'dial.unanswered'; interaction: WorkspaceCallInteraction }
+  // #1359: a call the Agent dialled ended; `superseded` = the Agent already has the next call
+  // `dial.over` comes at once, `dial.ended` when the server said why
+  | { type: 'dial.over'; interaction: WorkspaceCallInteraction }
+  | {
+      type: 'dial.ended';
+      interaction: WorkspaceCallInteraction;
+      outcome: DialOutcome;
+      superseded?: boolean;
+    }
   | { type: 'wrapup.completed'; interaction: WorkspaceCallInteraction; disposition: string };
 
 export type DphoneFactory = (
@@ -597,6 +605,8 @@ function AgentWorkspace({
   const customerLease = useRef<string | undefined>(undefined);
   const enforced = lease.phase !== 'disabled';
   const leaseHeld = lease.phase === 'held';
+  /** #1359 the server has not been heard for so long that it sends no new work here, though it may take the lease back */
+  const [leaseAway, setLeaseAway] = useState(false);
   // #1340 a lapsed holder with only wrap-ups left is movable: show the move panel even though the wrap-ups count as work in hand
   const lapsedWrapupsHolder =
     (lease.phase === 'standby' || lease.phase === 'takingOver') &&
@@ -902,25 +912,52 @@ function AgentWorkspace({
   // #1359: how a call the Agent dialled ended: a customer who was never connected is said out loud, and a finished
   // call moves the keyboard to its wrap-up
   const dialled = useRef<WorkspaceCallInteraction | undefined>(undefined);
-  const [unanswered, setUnanswered] = useState<WorkspaceCallInteraction>();
+  const [unanswered, setUnanswered] = useState<{
+    interaction: WorkspaceCallInteraction;
+    outcome: DialOutcome;
+  }>();
+  /** the newest call in hand: a late answer about an earlier dial is not shown over it */
+  const lastCall = useRef<string | undefined>(undefined);
   const [dialEndedConnected, setDialEndedConnected] = useState<string>();
   useEffect(() => {
     if (!snapshot) return;
     const interaction = snapshot.interaction;
-    if (interaction?.state === 'ASSIGNED' || interaction?.state === 'ACTIVE') {
-      dialled.current = interaction.clickToCall ? interaction : undefined;
-      setUnanswered(undefined);
-      return;
-    }
+    const live =
+      interaction?.state === 'ASSIGNED' || interaction?.state === 'ACTIVE'
+        ? interaction
+        : undefined;
     const ended = dialled.current;
+    if (live) {
+      dialled.current = live.clickToCall ? live : undefined;
+      lastCall.current = live.id;
+      setUnanswered(undefined);
+      if (ended?.id === live.id) return;
+    } else dialled.current = undefined;
+    // the router may give the next call before this page sees that the dial is over
     if (!ended) return;
-    dialled.current = undefined;
     const after = interaction?.id === ended.id ? interaction : undefined;
     if (ended.state === 'ASSIGNED' && !after?.answeredAt) {
-      setUnanswered(ended);
-      onCallEventRef.current?.({ type: 'dial.unanswered', interaction: ended });
-    } else setDialEndedConnected(ended.id);
-  }, [snapshot]);
+      // said at once, and only the words change when the reason is known: nothing moves under the Agent's hands
+      if (!live) {
+        setUnanswered({ interaction: ended, outcome: 'not_connected' });
+        onCallEventRef.current?.({ type: 'dial.over', interaction: ended });
+      }
+      void readDialOutcome(api, ended.id).then((outcome) => {
+        const superseded = lastCall.current !== ended.id;
+        setUnanswered((shown) =>
+          shown?.interaction.id === ended.id ? { interaction: ended, outcome } : shown,
+        );
+        onCallEventRef.current?.({ type: 'dial.ended', interaction: ended, outcome, superseded });
+      });
+    } else {
+      if (!live) setDialEndedConnected(ended.id);
+      onCallEventRef.current?.({
+        type: 'dial.ended',
+        interaction: after ?? ended,
+        outcome: 'connected',
+      });
+    }
+  }, [snapshot, api]);
   useEffect(() => {
     if (dialEndedConnected) document.getElementById('wrapup-title')?.focus();
   }, [dialEndedConnected]);
@@ -1471,6 +1508,7 @@ function AgentWorkspace({
       surface: workSessionSurface,
       api: workSession,
       busy: () => workInHandRef.current,
+      onAway: setLeaseAway,
       // #1333 a tab behind another window must still renew its lease every 20 seconds
       timers: workerTimers(),
     });
@@ -2618,13 +2656,16 @@ function AgentWorkspace({
   const statusStrip = (
     <div className="aw-status-strip" aria-label={t('status.label')}>
       <span
-        className={'aw-chip ' + (ownsWork ? 'aw-chip-success' : 'aw-chip-neutral')}
+        className={
+          'aw-chip ' +
+          (leaseAway ? 'aw-chip-warning' : ownsWork ? 'aw-chip-success' : 'aw-chip-neutral')
+        }
         role="status"
         aria-label={t('status.owner')}
       >
         {enforced
           ? leaseHeld
-            ? t('lease.chip.held')
+            ? t(leaseAway ? 'lease.chip.away' : 'lease.chip.held')
             : lease.phase === 'idle' || lease.phase === 'checking' || lease.phase === 'acquiring'
               ? t('status.checking')
               : t('lease.chip.standby')
@@ -2650,7 +2691,8 @@ function AgentWorkspace({
       {statusV1 ? null : (
         <span
           className={
-            'aw-chip ' + (availability === 'AVAILABLE' ? 'aw-chip-success' : 'aw-chip-neutral')
+            'aw-chip ' +
+            (availability === 'AVAILABLE' && !leaseAway ? 'aw-chip-success' : 'aw-chip-neutral')
           }
         >
           {availability === 'AVAILABLE' ? t('status.available') : t('status.offline')}
@@ -4442,7 +4484,9 @@ function AgentWorkspace({
       {unanswered ? (
         <div className="aw-panel">
           <p className="aw-note">
-            {td('dial.notConnected', { number: unanswered.caller ?? t('offer.noNumber') })}
+            {td(dialOutcomeKey(unanswered.outcome), {
+              number: unanswered.interaction.caller ?? t('offer.noNumber'),
+            })}
           </p>
           <Button size="sm" variant="ghost" onPress={() => setUnanswered(undefined)}>
             {td('dial.dismiss')}

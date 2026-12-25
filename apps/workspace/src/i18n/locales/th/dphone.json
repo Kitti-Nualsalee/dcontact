@@ -256,6 +256,9 @@
   },
   "dial": {
     "notConnected": "สายไป {{number}} ไม่ได้เชื่อมต่อ",
+    "noAnswer": "{{number}} ไม่รับสาย",
+    "busy": "สาย {{number}} ไม่ว่าง",
+    "unreachable": "เบอร์ {{number}} ติดต่อไม่ได้",
     "again": "โทรอีกครั้ง",
     "dismiss": "ปิด"
   }

@@ -10,6 +10,7 @@ import { Button, ToastRegion } from '@d-contact/ui-react';
 import { createAgentWorkspaceApi, type AgentWorkspaceApi } from '../agent-api.js';
 import { BrowserDphone } from '../dphone/dphone.js';
 import { SipJsBrowserTransport } from '../dphone/sip-js-transport.js';
+import { dialOutcomeKey } from '../dial-outcome.js';
 import { appI18n } from '../i18n/index.js';
 import { VOICE_DEVICES_PATH } from '../devices/device-api.js';
 import { askDeviceHub, type DeviceHubTrouble } from '../external-phone-control.js';
@@ -50,12 +51,20 @@ function ClickToCallPrompt({ runtime }: { runtime: EmbedRuntime }) {
   const panel = useRef<HTMLElement>(null);
   const call = useRef<HTMLDivElement>(null);
   const redialled = useRef(false);
+  const hadKeyboard = useRef(false);
   useEffect(() => {
-    // #1359: the end of a call that did not connect takes the keyboard, and "call again" goes on to "call"
-    if (state.phase === 'unanswered') panel.current?.focus();
-    // the button that was pressed is gone with the answer: keep the keyboard on the result
-    if (state.phase === 'result' && document.activeElement === document.body)
+    // the button the keyboard was on is gone with the answer or the call (#1359): keep it on what is said about it.
+    // Not when the Agent went on to something else, here or in the CRM page around this frame
+    if (
+      (state.phase === 'unanswered' || state.phase === 'result') &&
+      document.hasFocus() &&
+      document.activeElement === document.body
+    )
       panel.current?.focus();
+    // the next call closed the prompt the keyboard was in: on to the phone under it
+    if (state.phase === 'idle' && hadKeyboard.current && document.activeElement === document.body)
+      document.querySelector<HTMLElement>('.aw-embedded')?.focus();
+    hadKeyboard.current = false;
     if (state.phase === 'prefilled' && redialled.current) {
       redialled.current = false;
       call.current?.querySelector('button')?.focus();
@@ -65,6 +74,8 @@ function ClickToCallPrompt({ runtime }: { runtime: EmbedRuntime }) {
   return (
     <section
       ref={panel}
+      onFocus={() => (hadKeyboard.current = true)}
+      onBlur={() => (hadKeyboard.current = false)}
       tabIndex={-1}
       className="aw-panel dphone-embed-call"
       aria-label={t('embedCall.label')}
@@ -76,7 +87,7 @@ function ClickToCallPrompt({ runtime }: { runtime: EmbedRuntime }) {
       {state.phase === 'result' ? <p role="status">{t(resultMessageKey(state.result))}</p> : null}
       {state.phase === 'dialing' ? <p role="status">{t('embedCall.checking')}</p> : null}
       {state.phase === 'unanswered' ? (
-        <p role="status">{t('dial.notConnected', { number: state.request.number })}</p>
+        <p role="status">{t(dialOutcomeKey(state.outcome), { number: state.request.number })}</p>
       ) : null}
       <div ref={call} className="dphone-embed-call__actions">
         {state.phase === 'prefilled' ? (

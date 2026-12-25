@@ -256,6 +256,9 @@
   },
   "dial": {
     "notConnected": "The call to {{number}} was not connected",
+    "noAnswer": "{{number}} did not answer",
+    "busy": "{{number}} is busy",
+    "unreachable": "{{number}} cannot be reached",
     "again": "Call again",
     "dismiss": "Close"
   }

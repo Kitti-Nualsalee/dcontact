@@ -267,6 +267,8 @@ export interface WorkSessionClientOptions {
   api: WorkSessionApi;
   /** has a call/work in hand here — must not assume the lease expires by itself meanwhile (the server does not release the lease while there is work) */
   busy?: () => boolean;
+  /** true from the moment an idle lease is past its age without word from the server, until there is word again */
+  onAway?: (away: boolean) => void;
   now?: () => number;
   timers?: WorkSessionTimers;
   /** retry interval when talking to the server fails, and interval for re-checking the holder during standby */
@@ -297,6 +299,12 @@ function isLeaseEvent(event: unknown): event is LeaseSocketEvent {
   );
 }
 
+/**
+ * How long past its expiry an idle lease is kept here while the server cannot be reached. The server may still have it
+ * (it waits for its pages after a restart) and says so, or that it is gone, as soon as the socket is back
+ */
+export const LEASE_OFFLINE_GRACE_MS = 60_000;
+
 /** server WS close code when there is no active lease (E1.9) */
 export const LEASE_REQUIRED_CLOSE_CODE = 4409;
 
@@ -311,6 +319,7 @@ export class WorkSessionClient {
   private retryTimer?: unknown;
   private socket?: WorkSessionSocketSender;
   private expiresAt = 0;
+  private away = false;
   private autoAcquire = false;
   private stopped = false;
   /** counts request generations — an answer arriving after the state has changed is dropped */
@@ -484,6 +493,7 @@ export class WorkSessionClient {
     if (event.type === 'lease.active') {
       const expiresAt = Date.parse(event.expiresAt);
       if (Number.isFinite(expiresAt)) this.expiresAt = expiresAt;
+      this.setAway(this.pastAge());
       return true;
     }
     this.lose(event.type === 'lease.expired' ? 'expired' : event.reason);
@@ -564,15 +574,26 @@ export class WorkSessionClient {
     );
   }
 
-  /** one heartbeat round + self-check whether the lease passed its age while idle (WS dropped longer than the TTL) */
+  /** one heartbeat round + self-check whether the lease passed its age and the grace while idle (WS dropped that long) */
   private beat(): void {
     if (this.state.phase !== 'held') return;
     const leaseId = this.state.lease.leaseId;
-    if (this.now() >= this.expiresAt && !this.options.busy?.()) {
+    if (this.now() >= this.expiresAt + LEASE_OFFLINE_GRACE_MS && !this.options.busy?.()) {
       this.lose('expired');
       return;
     }
+    this.setAway(this.pastAge());
     this.socket?.send({ type: 'lease:heartbeat', leaseId });
+  }
+
+  private pastAge(): boolean {
+    return this.now() >= this.expiresAt && !this.options.busy?.();
+  }
+
+  private setAway(away: boolean): void {
+    if (this.away === away) return;
+    this.away = away;
+    this.options.onAway?.(away);
   }
 
   /** lost the lease: stop taking new work immediately, then read the current holder to show the move page */
@@ -604,6 +625,7 @@ export class WorkSessionClient {
   private transition(next: WorkSessionState): number {
     this.clearTimers();
     this.generation += 1;
+    this.setAway(false);
     this.state = next;
     for (const listener of this.listeners) listener(next);
     return this.generation;

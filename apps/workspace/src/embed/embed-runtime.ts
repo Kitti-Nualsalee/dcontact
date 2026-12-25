@@ -4,6 +4,7 @@
  * - screen-pop: on an incoming/answered call, request the payload from the server (origin comes from the lease, level lowered by Governance)
  *   then send it to the host only when the server's `hostOrigin` matches the origin the iframe is locked to
  * - activity: wrap-up finished → enqueue in `ActivityOutbox` (resent until ack, idempotent by interactionId)
+ * - call ended: the host that was told `dialing` hears how the call ended (`dphone.call.ended`)
  * - click-to-call: `dphone.call` from the host only fills in the number (answers `prefilled`); the agent presses call themselves, which calls the server
  * - messages to the host carry no token and no data beyond what the server sent
  */
@@ -11,10 +12,11 @@ import type {
   ActivityMessage,
   CallRequestMessage,
   CallResultMessage,
+  DialOutcome,
   DphoneToHostMessage,
   ScreenPopSetting,
 } from '@d-contact/dphone-embed';
-import type { WorkspaceCallEvent } from '../workspace-app.js';
+import type { WorkspaceCallEvent, WorkspaceCallInteraction } from '../workspace-app.js';
 
 export interface EmbedRuntimeDeps {
   apiBaseUrl: string;
@@ -28,12 +30,19 @@ export interface EmbedRuntimeDeps {
   now(): Date;
 }
 
+type DialEndedEvent = Extract<WorkspaceCallEvent, { type: 'dial.ended' }>;
+
 export type PrefillState =
   | { phase: 'idle' }
   | { phase: 'prefilled'; request: CallRequestMessage }
   | { phase: 'dialing'; request: CallRequestMessage }
   // #1359: the call that was dialled ended without reaching the customer
-  | { phase: 'unanswered'; request: CallRequestMessage }
+  | {
+      phase: 'unanswered';
+      request: CallRequestMessage;
+      interactionId: string;
+      outcome: DialOutcome;
+    }
   | { phase: 'result'; request: CallRequestMessage; result: CallResultMessage };
 
 export class EmbedRuntime {
@@ -43,6 +52,16 @@ export class EmbedRuntime {
   private prefill: PrefillState = { phase: 'idle' };
   /** #1359: the call of the dial in progress is already on screen */
   private dialShown = false;
+  /** the request behind each dialled call, by interaction, until the host was told how the call ended */
+  private readonly dialled = new Map<string, string>();
+  /** the request of the newest dial: the next call of its own that shows up belongs to it */
+  private newestDial: string | undefined;
+  /** calls already on screen: a dial made after that is not theirs (the page was reloaded during the call) */
+  private readonly shown = new Set<string>();
+  /** calls whose end the Agent was told: the reason that follows only changes the words, if they are still there */
+  private readonly told = new Set<string>();
+  /** the call ended before the server's answer to the dial arrived: told after it */
+  private endedEarly: DialEndedEvent | undefined;
   private readonly listeners = new Set<(state: PrefillState) => void>();
 
   constructor(private readonly deps: EmbedRuntimeDeps) {}
@@ -127,6 +146,8 @@ export class EmbedRuntime {
     if (this.prefill.phase !== 'prefilled' || !this.leaseId) return;
     const { request } = this.prefill;
     this.dialShown = false;
+    this.newestDial = request.requestId;
+    this.endedEarly = undefined;
     this.setPrefill({ phase: 'dialing', request });
     let result: CallResultMessage;
     try {
@@ -151,12 +172,18 @@ export class EmbedRuntime {
       result = this.result(request, 'unavailable', 'SERVER_UNAVAILABLE');
     }
     this.deps.send(result);
+    // refused: no call will show up for it. Without the server's word there may still be one
+    if (result.status !== 'dialing' && result.reasonCode !== 'SERVER_UNAVAILABLE')
+      this.newestDial = undefined;
     // the call's own card may already be on screen: then there is nothing left for the prompt to say
     this.setPrefill(
       result.status === 'dialing' && this.dialShown
         ? { phase: 'idle' }
         : { phase: 'result', request, result },
     );
+    const ended = this.endedEarly as DialEndedEvent | undefined;
+    this.endedEarly = undefined;
+    if (ended) this.dialEnded(ended);
   }
 
   onCallEvent(event: WorkspaceCallEvent) {
@@ -164,17 +191,32 @@ export class EmbedRuntime {
       this.deps.enqueueActivity(this.activity(event));
       return;
     }
-    if (event.type === 'dial.unanswered') {
-      this.unanswered(event.interaction.caller);
+    if (event.type === 'dial.over' || event.type === 'dial.ended') {
+      const ofThisDial =
+        this.prefill.phase === 'dialing' &&
+        this.dialled.get(event.interaction.id) === this.prefill.request.requestId;
+      if (event.type === 'dial.over') {
+        if (!ofThisDial) this.unanswered(event.interaction, 'not_connected');
+        return;
+      }
+      if (ofThisDial) this.endedEarly = event;
+      else this.dialEnded(event);
       return;
     }
-    if (event.interaction.clickToCall) this.takenOver();
+    if (event.interaction.clickToCall) this.takenOver(event.interaction.id);
+    // any next call is what the Agent works on now
+    else if (this.prefill.phase === 'unanswered') this.setPrefill({ phase: 'idle' });
     void this.screenPop(event.interaction.id);
   }
 
   /** the live call card takes over from the prompt */
-  private takenOver() {
+  private takenOver(interactionId: string) {
     this.dialShown = true;
+    if (!this.shown.has(interactionId)) {
+      if (this.newestDial) this.dialled.set(interactionId, this.newestDial);
+      this.newestDial = undefined;
+      this.shown.add(interactionId);
+    }
     const { prefill } = this;
     if (
       prefill.phase === 'unanswered' ||
@@ -183,7 +225,28 @@ export class EmbedRuntime {
       this.setPrefill({ phase: 'idle' });
   }
 
-  private unanswered(number: string | null) {
+  private dialEnded({ interaction, outcome, superseded }: DialEndedEvent) {
+    const requestId = this.dialled.get(interaction.id);
+    this.dialled.delete(interaction.id);
+    this.shown.delete(interaction.id);
+    this.deps.send({
+      v: 1,
+      type: 'dphone.call.ended',
+      ...(requestId ? { requestId } : {}),
+      interactionId: interaction.id,
+      outcome,
+    });
+    // the next call is what the Agent looks at: the prompt would take the keyboard from its buttons
+    if (outcome === 'connected') return;
+    const { prefill } = this;
+    if (prefill.phase === 'unanswered' && prefill.interactionId === interaction.id)
+      this.setPrefill({ ...prefill, outcome });
+    else if (!this.told.has(interaction.id) && !superseded) this.unanswered(interaction, outcome);
+    this.told.delete(interaction.id);
+  }
+
+  private unanswered({ id, caller: number }: WorkspaceCallInteraction, outcome: DialOutcome) {
+    this.told.add(id);
     // a number the host sent meanwhile is what the Agent looks at now
     if (!number || this.prefill.phase === 'prefilled' || this.prefill.phase === 'dialing') return;
     const request: CallRequestMessage = {
@@ -192,7 +255,7 @@ export class EmbedRuntime {
       requestId: this.deps.requestId(),
       number,
     };
-    this.setPrefill({ phase: 'unanswered', request });
+    this.setPrefill({ phase: 'unanswered', request, interactionId: id, outcome });
   }
 
   private async screenPop(interactionId: string) {

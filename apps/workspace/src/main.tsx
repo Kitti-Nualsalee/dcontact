@@ -47,6 +47,7 @@ const e2eApi: AgentWorkspaceApi = {
   // #1267 call transfer — only specs whose snapshot answers `callTransferV1` use it
   transfers: e2eHttpApi.transfers,
   wrapupResult: (interactionId) => e2eHttpApi.wrapupResult!(interactionId),
+  dialOutcome: (interactionId) => e2eHttpApi.dialOutcome!(interactionId),
   wrapupCommand: (interactionId, commandId) => e2eHttpApi.wrapupCommand!(interactionId, commandId),
   // #1044 web chat — only specs whose snapshot answers `webchatV1` use it
   webchat: e2eHttpApi.webchat,

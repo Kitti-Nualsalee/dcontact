@@ -31,6 +31,8 @@ export interface FreeSwitchEvent {
   variable_dcontact_bleg_uuid?: unknown;
   variable_loopback_leg?: unknown;
   'Hangup-Cause'?: unknown;
+  /** set on the leg that ran `bridge`: how dialling the other leg ended (SUCCESS once it answered) */
+  variable_originate_disposition?: unknown;
   variable_sip_hangup_disposition?: unknown;
 }
 
@@ -161,6 +163,10 @@ export function normalizeFreeSwitchEvent(
   const deliveryId = optionalOpaque(event.variable_dcontact_delivery_id);
   const providerRequestKey = optionalOpaque(event.variable_dcontact_provider_request_key);
   const hangupCause = optionalOpaque(event['Hangup-Cause']);
+  const bridgeCause =
+    type === 'call.hangup' && deliveryId
+      ? optionalOpaque(event.variable_originate_disposition)
+      : undefined;
 
   return {
     eventId: dependencies.eventId(),
@@ -178,6 +184,7 @@ export function normalizeFreeSwitchEvent(
       ...(deliveryId ? { deliveryId } : {}),
       ...(providerRequestKey ? { providerRequestKey } : {}),
       ...(hangupCause ? { hangupCause } : {}),
+      ...(bridgeCause && bridgeCause !== 'SUCCESS' ? { bridgeCause } : {}),
       ...input,
     },
   };

@@ -346,12 +346,13 @@ test('a retried flow choice sends its choice id again', async () => {
 });
 
 test('a restart while messages are queued does not send them into the new chat', async () => {
-  const h = harness({ sendDelay: (text) => (text === 'first' ? 5 : 0) });
+  const h = harness({ sendDelay: (text) => (text === 'first' ? 100 : 0) });
   await h.controller.init();
   const first = h.controller.send('first');
   const second = h.controller.send('second');
   // the first is on the network (past creating the session) when the visitor starts over
-  await new Promise((resolve) => setTimeout(resolve, 3));
+  for (let tries = 0; tries < 200 && !h.calls.includes('send:first'); tries += 1)
+    await new Promise((resolve) => setTimeout(resolve, 1));
   assert.deepEqual(
     h.calls.filter((call) => call.startsWith('send:')),
     ['send:first'],

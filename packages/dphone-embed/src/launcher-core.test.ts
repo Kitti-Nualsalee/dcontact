@@ -161,6 +161,36 @@ test('screen-pop ACTIVE/HELD turns on the reload guard and ENDED turns it off', 
 test('parseDphoneMessage: incomplete shape = null', () => {
   assert.equal(parseDphoneMessage({ v: 1, type: 'dphone.activity' }), null);
   assert.equal(parseDphoneMessage({ v: 1, type: 'dphone.call.result', requestId: 'x' }), null);
+  assert.equal(parseDphoneMessage({ v: 1, type: 'dphone.call.ended', outcome: 'busy' }), null);
   assert.equal(parseDphoneMessage(null), null);
   assert.equal(parseDphoneMessage([]), null);
+});
+
+test('dphone.call.ended → callended, and the host page may be left without a warning', () => {
+  const l = launcher();
+  l.from(ready);
+  l.from({
+    v: 1,
+    type: 'dphone.screenpop',
+    requestId: 'r1',
+    level: 'ids',
+    interactionId: 'i1',
+    callState: 'ACTIVE',
+    policyVersion: 'p',
+    decisionId: 'd',
+  });
+  assert.equal(l.core.hasActiveCall, true);
+  // the end of an earlier call, told late
+  l.from({ v: 1, type: 'dphone.call.ended', interactionId: 'i0', outcome: 'busy' });
+  assert.equal(l.core.hasActiveCall, true);
+  const ended = {
+    v: 1,
+    type: 'dphone.call.ended',
+    requestId: 'req-1',
+    interactionId: 'i1',
+    outcome: 'no_answer',
+  };
+  assert.equal(l.from(ended), true);
+  assert.deepEqual(l.events.at(-1), ['callended', ended]);
+  assert.equal(l.core.hasActiveCall, false);
 });

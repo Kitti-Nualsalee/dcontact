@@ -435,8 +435,11 @@ test('#1359 a call the Agent dialled is never shown as incoming and its end is s
   await expect(status).toHaveText(th('dphone:phase.OUTGOING_CALLING'));
   await incoming();
 
+  await page.route('**/interactions/*/dial-outcome', (route) =>
+    route.fulfill({ json: { outcome: 'BUSY' } }),
+  );
   interaction = null;
   await expect(page.getByTestId('dial-unanswered')).toContainText(
-    th('dphone:dial.notConnected').replace('{{number}}', '1990'),
+    th('dphone:dial.busy').replace('{{number}}', '1990'),
   );
 });
