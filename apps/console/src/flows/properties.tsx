@@ -592,6 +592,16 @@ function NodeSettings({
           update={update}
         />
       );
+    case 'SURVEY':
+      return (
+        <SurveySettings
+          node={node}
+          variables={variables}
+          voice={voice}
+          readOnly={readOnly}
+          update={update}
+        />
+      );
     case 'LOOKUP':
       return (
         <LookupSettings
@@ -1667,6 +1677,129 @@ function LookupSettings({
       ) : null}
       <p className="flows-muted">{t('settings.lookup.note')}</p>
     </Group>
+  );
+}
+
+/** #1372 6g the question, who is asked, and where the score goes */
+function SurveySettings({
+  node,
+  variables,
+  voice,
+  readOnly,
+  update,
+}: {
+  node: Extract<FlowStepNode, { type: 'SURVEY' }>;
+  variables: FlowDocumentV1['variables'];
+  voice: boolean;
+  readOnly: boolean;
+  update: (node: FlowStepNode) => void;
+}) {
+  const { t } = useTranslation('flows');
+  const config = node.config;
+  const set = (next: Partial<StepConfig<'SURVEY'>>) =>
+    update({ ...node, config: { ...config, ...next } } as FlowStepNode);
+  const numbers = variables
+    .filter((variable) => variable.type === 'number')
+    .map((variable) => ({
+      id: variable.key,
+      label: variable.label ? `${variable.label} (${variable.key})` : variable.key,
+    }));
+  const timeout = voice
+    ? { min: FLOW_LIMITS.voiceTimeoutSecMin, max: FLOW_LIMITS.voiceTimeoutSecMax }
+    : { min: FLOW_LIMITS.collectTimeoutSecMin, max: FLOW_LIMITS.collectTimeoutSecMax };
+  return (
+    <>
+      <Group title={t('settings.survey.question')}>
+        <p className="flows-muted">
+          {t(voice ? 'settings.survey.helpVoice' : 'settings.survey.helpChat')}
+        </p>
+        {voice ? (
+          <>
+            <AudioFields
+              title={t('settings.survey.prompt')}
+              description={t('settings.survey.promptHelpVoice')}
+              value={config.audio ?? {}}
+              onChange={(audio) => set({ audio })}
+            />
+            <AudioFields
+              title={t('settings.survey.retry')}
+              value={config.retryAudio}
+              optional
+              onChange={(retryAudio) => set({ retryAudio })}
+            />
+          </>
+        ) : (
+          <>
+            <LocalizedFields
+              value={config.prompt ?? {}}
+              labels={[t('settings.promptTh'), t('settings.promptEn')]}
+              onChange={(prompt) => set({ prompt })}
+            />
+            <LocalizedFields
+              value={config.retryPrompt}
+              labels={[t('settings.retryTh'), t('settings.retryEn')]}
+              warnMissingEnglish={false}
+              onChange={(retryPrompt) =>
+                set({ retryPrompt: retryPrompt.th || retryPrompt.en ? retryPrompt : undefined })
+              }
+            />
+          </>
+        )}
+        <div className="flows-grid-2">
+          <NumberField
+            isRequired
+            label={t('settings.timeout')}
+            description={t(voice ? 'settings.survey.timeoutHelpVoice' : 'settings.timeoutHelp')}
+            value={config.timeoutSec}
+            min={timeout.min}
+            max={timeout.max}
+            onChange={(timeoutSec) => timeoutSec !== undefined && set({ timeoutSec })}
+          />
+          <NumberField
+            isRequired
+            label={t('settings.attempts')}
+            description={t('settings.attemptsHelp')}
+            value={config.maxAttempts}
+            min={1}
+            max={FLOW_LIMITS.collectAttemptsMax}
+            onChange={(maxAttempts) => maxAttempts !== undefined && set({ maxAttempts })}
+          />
+        </div>
+        <Select
+          label={t('settings.survey.assign')}
+          description={t('settings.survey.assignHelp')}
+          selectedKey={config.assign ?? NONE}
+          isDisabled={readOnly}
+          onSelectionChange={(key) => set({ assign: key === NONE ? undefined : String(key) })}
+          options={[{ id: NONE, label: t('settings.assignNone') }, ...numbers]}
+        />
+      </Group>
+      <Group title={t('settings.survey.who')}>
+        <div className="flows-grid-2">
+          <NumberField
+            isRequired
+            label={t('settings.survey.sample')}
+            description={t('settings.survey.sampleHelp')}
+            value={config.samplePercent}
+            min={1}
+            max={100}
+            onChange={(samplePercent) => samplePercent !== undefined && set({ samplePercent })}
+          />
+          <NumberField
+            isRequired
+            label={t('settings.survey.suppress')}
+            description={t('settings.survey.suppressHelp', {
+              max: FLOW_LIMITS.surveySuppressDaysMax,
+            })}
+            value={config.suppressDays}
+            min={0}
+            max={FLOW_LIMITS.surveySuppressDaysMax}
+            onChange={(suppressDays) => suppressDays !== undefined && set({ suppressDays })}
+          />
+        </div>
+        <p className="flows-muted">{t('settings.survey.note')}</p>
+      </Group>
+    </>
   );
 }
 

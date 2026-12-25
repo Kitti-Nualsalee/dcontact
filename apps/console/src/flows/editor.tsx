@@ -1530,6 +1530,7 @@ const PALETTE_KINDS: Record<
       { type: 'BOT', kind: 'BOT' },
       { type: 'API', kind: 'API' },
       { type: 'SUBFLOW', kind: 'SUBFLOW' },
+      { type: 'SURVEY', kind: 'SURVEY' },
     ],
   },
   VOICE: {
@@ -1552,6 +1553,7 @@ const PALETTE_KINDS: Record<
       { type: 'TRANSFER', kind: 'TRANSFER' },
       { type: 'BOT', kind: 'BOT' },
       { type: 'SUBFLOW', kind: 'SUBFLOW' },
+      { type: 'SURVEY', kind: 'SURVEY' },
     ],
   },
 };
@@ -1583,6 +1585,7 @@ const PALETTE_PORTS: Record<string, string[]> = {
   VOICEMAIL: ['recorded', 'failed'],
   TRANSFER: ['failed'],
   SUBFLOW: ['done'],
+  SURVEY: ['answered', 'noAnswer', 'skipped'],
   QUEUE: ['failed'],
   END: [],
 };
@@ -1664,7 +1667,8 @@ function Palette({
                                     : item.kind === 'CALLBACK' ||
                                         item.kind === 'VOICEMAIL' ||
                                         item.kind === 'TRANSFER' ||
-                                        item.kind === 'SUBFLOW'
+                                        item.kind === 'SUBFLOW' ||
+                                        item.kind === 'SURVEY'
                                       ? `port.${item.kind.toLowerCase()}.${port}`
                                       : `port.${port}`) as never,
                               ),

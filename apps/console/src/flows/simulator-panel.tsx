@@ -129,6 +129,10 @@ function lineText(t: FlowT, line: SimLine, names: Names): string {
       return t('sim.voice.queueTakenLine', { queue: names.queue(line.queueId) });
     case 'queueOverflow':
       return t('sim.voice.queueOverflow');
+    case 'survey':
+      return line.score === null
+        ? t('sim.line.surveyNone')
+        : t('sim.line.survey', { score: line.score });
     case 'timeout':
       return t(names.voice ? 'sim.voice.timeout' : 'sim.line.timeout');
     case 'closed':

@@ -107,6 +107,8 @@ export type SimLine =
   | { kind: 'callback'; id: string; booked: boolean; queueId: string }
   /** #1372 6b the tester said an Agent answered while the flow waited with the call */
   | { kind: 'queueTaken'; id: string; queueId: string }
+  /** #1372 6g the answer to a survey would be kept for the team (a trial keeps nothing) */
+  | { kind: 'survey'; id: string; score: number | null }
   | { kind: 'timeout'; id: string }
   | { kind: 'closed'; id: string }
   | { kind: 'abandoned'; id: string }
@@ -203,6 +205,9 @@ function environment(
     ...(promptDurationSec ? { promptDurationSec } : {}),
     customer: session.settings.customer ?? null,
     ...(session.settings.dataTables ? { dataTables: session.settings.dataTables } : {}),
+    // #1372 6g a trial always asks: it knows no past answers and draws no sample
+    surveyAskedAt: null,
+    surveyRoll: 0,
   };
 }
 
@@ -301,6 +306,8 @@ function apply(
     // #1372 6d the prompt before the number is dialled
     else if (effect.type === 'transfer' && effect.clips.length)
       lines.push({ kind: 'play', id: id(), clips: effect.clips });
+    else if (effect.type === 'survey')
+      lines.push({ kind: 'survey', id: id(), score: effect.score });
     else if (effect.type === 'close') lines.push({ kind: 'closed', id: id() });
   }
   const outcome = result.run.outcome;

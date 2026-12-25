@@ -245,6 +245,11 @@
     "lookup": {
       "found": "Row found",
       "notFound": "No row"
+    },
+    "survey": {
+      "answered": "Answered",
+      "noAnswer": "No answer",
+      "skipped": "Not asked"
     }
   },
   "node": {
@@ -270,7 +275,8 @@
     "VOICEMAIL": "Voicemail",
     "TRANSFER": "Transfer out",
     "SUBFLOW": "Subflow",
-    "LOOKUP": "Look up a table"
+    "LOOKUP": "Look up a table",
+    "SURVEY": "Survey"
   },
   "nodeHelp": {
     "PLAY": "Send a message, then continue",
@@ -296,7 +302,8 @@
     "VOICEMAIL": "The caller leaves a voice message; the queue's team listens and calls back",
     "TRANSFER": "Sends the call to an outside number, such as a branch or a partner",
     "SUBFLOW": "Runs a published subflow, then goes on",
-    "LOOKUP": "Find a row of a data table by a key and keep its columns in variables"
+    "LOOKUP": "Find a row of a data table by a key and keep its columns in variables",
+    "SURVEY": "Asks how satisfied the customer is, 1 to 5, and keeps the answer for the team"
   },
   "nodeSummary": {
     "text": "Saves to {{key}}",
@@ -326,7 +333,9 @@
     "noSubflow": "No subflow chosen",
     "subflowMissing": "Subflow not published",
     "noTable": "No table chosen",
-    "tableMissing": "Table no longer exists"
+    "tableMissing": "Table no longer exists",
+    "survey": "Satisfaction 1-5 · not again for {{days}} days",
+    "surveySample": "Satisfaction 1-5 · {{percent}}% asked · not again for {{days}} days"
   },
   "palette": {
     "title": "Add step",
@@ -503,6 +512,23 @@
       "notKept": "Don't keep",
       "columnGone": "Column {{column}} is no longer in the table; {{name}} won't be filled. Remove it or pick the table again",
       "note": "The flow reads the table as it is at the time of the lookup: rows changed later apply without publishing again"
+    },
+    "survey": {
+      "question": "Question",
+      "helpChat": "The customer answers with buttons 1 to 5 (5 = very satisfied) or types the number. Say in the question what the numbers mean.",
+      "helpVoice": "The caller presses 1 to 5 (5 = very satisfied). Say in the prompt what the keys mean.",
+      "prompt": "Prompt",
+      "promptHelpVoice": "For example: “How satisfied are you with our service? Press 1 for very unsatisfied up to 5 for very satisfied.”",
+      "retry": "Prompt when the key is not 1-5 or nothing is pressed (optional)",
+      "timeoutHelpVoice": "Counted from the end of the prompt",
+      "assign": "Keep the score in",
+      "assignHelp": "A number variable; later steps can read it, for example to thank a low score differently",
+      "who": "Who is asked",
+      "sample": "Share of customers asked (%)",
+      "sampleHelp": "The others leave by “Not asked” without a question",
+      "suppress": "Do not ask the same customer again for (days)",
+      "suppressHelp": "0 = every time; up to {{max}}. A customer is told apart by the linked contact, the caller’s number or the chat",
+      "note": "Every question asked is kept, answered or not. A caller who hides their number is asked every time. A trial run always asks and keeps nothing."
     }
   },
   "variables": {
@@ -735,7 +761,9 @@
       "callOk": "The system answered",
       "callFailed": "The call failed",
       "callRefused": "The endpoint is off or removed, so the call fails at once",
-      "waitLimitOverflow": "After {{count}} s takes “Waited too long”"
+      "waitLimitOverflow": "After {{count}} s takes “Waited too long”",
+      "survey": "Score {{score}} would be kept",
+      "surveyNone": "No answer would be kept"
     },
     "reason": {
       "NODE_MISSING": "next step not found",
