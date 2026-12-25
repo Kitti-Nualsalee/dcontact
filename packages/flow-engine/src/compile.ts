@@ -29,6 +29,7 @@ import {
   type FlowNode,
   type FlowScalar,
   type FlowStepNode,
+  type FlowSubflowContract,
   type FlowVariableDeclaration,
   type FlowVariableType,
   type LocalizedText,
@@ -75,7 +76,12 @@ export type FlowDiagnosticCode =
   /** a sensitive value copied into a variable that is not: it loses its protection */
   | 'SENSITIVE_COPIED'
   /** #1372 6a a customer's name or company kept in a variable reports count by */
-  | 'CUSTOMER_DATA_REPORTED';
+  | 'CUSTOMER_DATA_REPORTED'
+  /** #1372 6e raised by the linker or the host: a SUBFLOW node cannot call the flow it names */
+  | 'SUBFLOW_UNAVAILABLE'
+  | 'SUBFLOW_RECURSION'
+  | 'SUBFLOW_TOO_DEEP'
+  | 'SUBFLOW_CONTRACT';
 
 export interface FlowDiagnostic {
   readonly code: FlowDiagnosticCode;
@@ -96,9 +102,39 @@ export interface CompiledFlowNode {
   readonly next: Readonly<Record<string, string>>;
 }
 
+/** #1372 6e a subflow's contract with the type of each value, as the caller sees it */
+export interface CompiledSubflowContract {
+  readonly inputs: readonly {
+    readonly key: string;
+    readonly type: FlowVariableType;
+    readonly required: boolean;
+    readonly sensitive: boolean;
+  }[];
+  readonly outputs: readonly {
+    readonly key: string;
+    readonly type: FlowVariableType;
+    readonly sensitive: boolean;
+  }[];
+}
+
+/** #1372 6e the version of a subflow a SUBFLOW node runs; set by `linkSubflows`, never stored */
+export interface LinkedSubflow {
+  readonly flowId: string;
+  readonly versionId: string;
+  readonly compiled: CompiledFlowV1;
+}
+
 export interface CompiledFlowV1 {
   readonly compilerVersion: typeof FLOW_COMPILER_VERSION;
   readonly family: FlowFamily;
+  /** #1372 6e present on a subflow only */
+  readonly kind?: 'SUBFLOW';
+  readonly contract?: CompiledSubflowContract;
+  /**
+   * #1372 6e keyed by SUBFLOW nodeId: the subflow each one runs. Only on a linked flow, the one the host gives the
+   * engine; compiling never sets it
+   */
+  readonly subflows?: Readonly<Record<string, LinkedSubflow>>;
   readonly entryNodeId: string;
   readonly fallbackNodeId: string;
   readonly nodes: Readonly<Record<string, CompiledFlowNode>>;
@@ -114,6 +150,8 @@ export interface CompiledFlowV1 {
     readonly connectionIds?: readonly string[];
     /** #1372 IDENTIFY nodes: the host loads the customer (`FlowEnvironment.customer`) */
     readonly identifiesCustomer?: true;
+    /** #1372 6e SUBFLOW nodes: flow ids (lowercase) the host links before running */
+    readonly subflowIds?: readonly string[];
   };
 }
 
@@ -181,6 +219,7 @@ interface Scope {
   readonly promptAssetIds: Set<string>;
   readonly participantIds: Set<string>;
   readonly connectionIds: Set<string>;
+  readonly subflowIds: Set<string>;
   identifies: boolean;
   readonly out: Collector;
 }
@@ -513,6 +552,124 @@ function checkInputs(scope: Scope, value: unknown, at: { nodeId: string; path: s
         itemAt,
       );
   });
+}
+
+function checkKind(value: unknown, out: Collector): 'FLOW' | 'SUBFLOW' {
+  if (value === undefined || value === 'FLOW') return 'FLOW';
+  if (value === 'SUBFLOW') return 'SUBFLOW';
+  out.error('DOCUMENT_INVALID', 'kind must be FLOW or SUBFLOW', { path: 'kind' });
+  return 'FLOW';
+}
+
+/** #1372 6e the contract names declared variables, each once; its types come from the declarations */
+function checkContract(scope: Scope, value: unknown): CompiledSubflowContract {
+  const inputs: CompiledSubflowContract['inputs'][number][] = [];
+  const outputs: CompiledSubflowContract['outputs'][number][] = [];
+  if (!isRecord(value)) {
+    scope.out.error('DOCUMENT_INVALID', 'a subflow needs a contract { inputs, outputs }', {
+      path: 'contract',
+    });
+    return { inputs, outputs };
+  }
+  const contract = value as Partial<Record<keyof FlowSubflowContract, unknown>>;
+  for (const side of ['inputs', 'outputs'] as const) {
+    const list = contract[side];
+    const path = `contract.${side}`;
+    if (!Array.isArray(list) || list.length > FLOW_LIMITS.exchangeFields) {
+      scope.out.error(
+        'DOCUMENT_INVALID',
+        `${side} must be a list of at most ${FLOW_LIMITS.exchangeFields}`,
+        {
+          path,
+        },
+      );
+      continue;
+    }
+    const seen = new Set<string>();
+    list.forEach((item: unknown, i: number) => {
+      const at = { path: `${path}[${i}]` };
+      const key = isRecord(item) ? item.key : undefined;
+      const declaration = typeof key === 'string' ? scope.variables.get(key) : undefined;
+      if (!declaration) {
+        scope.out.error('VARIABLE_UNDECLARED', `variable ${String(key)} is not declared`, at);
+        return;
+      }
+      if (seen.has(declaration.key)) {
+        scope.out.error('KEY_DUPLICATE', `variable ${declaration.key} is listed twice`, at);
+        return;
+      }
+      seen.add(declaration.key);
+      const sensitive = declaration.sensitive === true;
+      if (side === 'outputs') {
+        outputs.push({ key: declaration.key, type: declaration.type, sensitive });
+        return;
+      }
+      const required = (item as Record<string, unknown>).required;
+      if (required !== undefined && typeof required !== 'boolean')
+        scope.out.error('DOCUMENT_INVALID', 'required must be boolean', at);
+      inputs.push({
+        key: declaration.key,
+        type: declaration.type,
+        required: required === true,
+        sensitive,
+      });
+    });
+  }
+  return { inputs, outputs };
+}
+
+/**
+ * #1372 6e the shape of a SUBFLOW call and this flow's side of it. Whether the keys match the subflow's contract is
+ * known only once the subflow is loaded: `linkSubflows` checks it
+ */
+function checkSubflowCall(
+  scope: Scope,
+  config: Record<string, unknown>,
+  at: { nodeId: string; path: string },
+): void {
+  if (typeof config.flowId !== 'string' || !UUID.test(config.flowId))
+    scope.out.error('CONFIG_INVALID', 'flowId must be a uuid', {
+      ...at,
+      path: `${at.path}.flowId`,
+    });
+  else scope.subflowIds.add(config.flowId.toLowerCase());
+  for (const side of ['inputs', 'outputs'] as const) {
+    const list = config[side];
+    const path = `${at.path}.${side}`;
+    if (list === undefined) continue;
+    if (!Array.isArray(list) || list.length > FLOW_LIMITS.exchangeFields) {
+      scope.out.error('CONFIG_INVALID', `at most ${FLOW_LIMITS.exchangeFields} values`, {
+        nodeId: at.nodeId,
+        path,
+      });
+      continue;
+    }
+    const keys = new Set<string>();
+    const targets = new Set<string>();
+    list.forEach((item: unknown, i: number) => {
+      const itemAt = { nodeId: at.nodeId, path: `${path}[${i}]` };
+      if (!isRecord(item) || typeof item.key !== 'string' || !VARIABLE_KEY.test(item.key)) {
+        scope.out.error('CONFIG_INVALID', 'key must name a variable of the subflow', itemAt);
+        return;
+      }
+      if (keys.has(item.key))
+        scope.out.error('KEY_DUPLICATE', `key ${item.key} is used twice`, itemAt);
+      keys.add(item.key);
+      if (side === 'inputs') {
+        checkValueSource(scope, item.source, 'scalar', {
+          ...itemAt,
+          path: `${itemAt.path}.source`,
+        });
+        return;
+      }
+      checkAssignTarget(scope, item.var, 'any', { ...itemAt, path: `${itemAt.path}.var` });
+      if (typeof item.var === 'string') {
+        if (targets.has(item.var))
+          scope.out.error('KEY_DUPLICATE', `variable ${item.var} is set twice`, itemAt);
+        targets.add(item.var);
+      }
+    });
+  }
 }
 
 function checkTargets(
@@ -922,6 +1079,9 @@ function checkStepNode(scope: Scope, node: Record<string, unknown>, index: numbe
       checkRange(scope, config, 'retries', 0, FLOW_LIMITS.apiRetriesMax, at);
       break;
     }
+    case 'SUBFLOW':
+      checkSubflowCall(scope, config, at);
+      break;
     case 'TRANSFER': {
       checkAudio(scope, config.audio, { nodeId, path: `${path}.audio` }, false);
       if (typeof config.number !== 'string' || !TRANSFER_NUMBER.test(config.number))
@@ -1126,9 +1286,14 @@ export function compileFlow(input: unknown): CompileFlowResult {
     promptAssetIds: new Set(),
     participantIds: new Set(),
     connectionIds: new Set(),
+    subflowIds: new Set(),
     identifies: false,
     out,
   };
+  const kind = checkKind(input.kind, out);
+  const contract = kind === 'SUBFLOW' ? checkContract(scope, input.contract) : undefined;
+  if (kind !== 'SUBFLOW' && input.contract !== undefined)
+    out.error('DOCUMENT_INVALID', 'only a subflow has a contract', { path: 'contract' });
 
   const nodes = new Map<string, FlowNode>();
   const trigger = input.trigger;
@@ -1305,6 +1470,7 @@ export function compileFlow(input: unknown): CompileFlowResult {
     compiled: {
       compilerVersion: FLOW_COMPILER_VERSION,
       family,
+      ...(kind === 'SUBFLOW' ? { kind, contract: contract! } : {}),
       entryNodeId: next.get(trigger.nodeId)!.next!,
       fallbackNodeId: fallbackNodeId as string,
       nodes: compiledNodes,
@@ -1316,6 +1482,7 @@ export function compileFlow(input: unknown): CompileFlowResult {
         ...(scope.participantIds.size ? { participantIds: [...scope.participantIds].sort() } : {}),
         ...(scope.connectionIds.size ? { connectionIds: [...scope.connectionIds].sort() } : {}),
         ...(scope.identifies ? { identifiesCustomer: true as const } : {}),
+        ...(scope.subflowIds.size ? { subflowIds: [...scope.subflowIds].sort() } : {}),
       },
     },
   };
