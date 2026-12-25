@@ -1606,3 +1606,132 @@ test('#1372 6d a flow dropped while the number rings hangs that leg up; the call
   assert.ok(f.line.some((item) => item.do === 'hangupLeg' && item.legUuid === dial.legUuid));
   assert.equal((await f.state()).interaction.queueId, f.entryQueueId);
 });
+
+/** #1372 6e the flow of the number calls a voice subflow that asks the account and says goodbye before it returns */
+async function withSubflow(f: Awaited<ReturnType<typeof fixture>>) {
+  const edge = (nodeId: string, portId: string, target: string) => ({
+    edgeId: `${nodeId}_${portId}`,
+    source: { nodeId, portId },
+    target: { nodeId: target },
+  });
+  const subflow = {
+    schemaVersion: 'FLOW_AUTHORING_V1',
+    family: 'VOICE',
+    kind: 'SUBFLOW',
+    contract: { inputs: [], outputs: [{ key: 'digits' }] },
+    variables: [{ key: 'digits', type: 'string', sensitive: true }],
+    trigger: { nodeId: 'start', type: 'TRIGGER' },
+    nodes: [
+      {
+        nodeId: 'ask',
+        type: 'COLLECT',
+        config: {
+          mode: 'DIGITS',
+          audio: { th: [f.clips.ask] },
+          assign: 'digits',
+          minDigits: 2,
+          maxDigits: 4,
+          terminator: '#',
+          interDigitSec: 3,
+          timeoutSec: 8,
+          maxAttempts: 2,
+        },
+      },
+      { nodeId: 'back', type: 'END', config: { audio: { th: [f.clips.bye] } } },
+    ],
+    edges: [
+      edge('start', 'next', 'ask'),
+      edge('ask', 'done', 'back'),
+      edge('ask', 'noMatch', 'back'),
+      edge('ask', 'timeout', 'back'),
+    ],
+    settings: { fallbackNodeId: 'back' },
+  };
+  const subflowId = randomUUID();
+  const main = {
+    schemaVersion: 'FLOW_AUTHORING_V1',
+    family: 'VOICE',
+    variables: [{ key: 'account', type: 'string', sensitive: true }],
+    trigger: { nodeId: 'start', type: 'TRIGGER' },
+    nodes: [
+      {
+        nodeId: 'who',
+        type: 'SUBFLOW',
+        config: { flowId: subflowId, outputs: [{ key: 'digits', var: 'account' }] },
+      },
+      {
+        nodeId: 'queue',
+        type: 'QUEUE',
+        config: {
+          queue: { value: f.flowQueueId },
+          waiting: { maxWaitSec: 120, audio: { th: [f.clips.hold] } },
+        },
+      },
+      { nodeId: 'sorry', type: 'END', config: { audio: { th: [f.clips.nobody] } } },
+    ],
+    edges: [
+      edge('start', 'next', 'who'),
+      edge('who', 'done', 'queue'),
+      edge('queue', 'failed', 'sorry'),
+    ],
+    settings: { fallbackNodeId: 'sorry' },
+  };
+  const by = { createdByUserId: f.actor, updatedByUserId: f.actor };
+  const subCompiled = compileFlow(subflow);
+  assert.equal(subCompiled.ok, true, JSON.stringify(subCompiled.diagnostics));
+  const subVersion = randomUUID();
+  await f.owner.flow.create({
+    data: {
+      tenantId: f.tenantId,
+      id: subflowId,
+      name: 'Account',
+      family: 'VOICE',
+      kind: 'SUBFLOW',
+      ...by,
+    },
+  });
+  await f.owner.flowVersion.create({
+    data: {
+      tenantId: f.tenantId,
+      id: subVersion,
+      flowId: subflowId,
+      version: 1,
+      status: 'PUBLISHED',
+      document: subflow as unknown as Prisma.InputJsonObject,
+      compiled: (subCompiled as { compiled: object }).compiled as Prisma.InputJsonObject,
+      compilerVersion: 1,
+      publishedAt: new Date(),
+      publishedByUserId: f.actor,
+      ...by,
+    },
+  });
+  await f.owner.flow.update({
+    where: { tenantId_id: { tenantId: f.tenantId, id: subflowId } },
+    data: { publishedVersionId: subVersion },
+  });
+  const mainCompiled = compileFlow(main);
+  assert.equal(mainCompiled.ok, true, JSON.stringify(mainCompiled.diagnostics));
+  await f.owner.$executeRaw`UPDATE flow_versions SET document=${JSON.stringify(main)}::jsonb,
+    compiled=${JSON.stringify((mainCompiled as { compiled: object }).compiled)}::jsonb
+    WHERE tenant_id=${f.tenantId}::uuid AND flow_id<>${subflowId}::uuid`;
+  return { subflowId, subVersion };
+}
+
+test('#1372 6e a call runs a voice subflow, hears its goodbye, and goes on with what it gave back', async (t) => {
+  const f = await fixture(t, { agent: true });
+  const { subflowId, subVersion } = await withSubflow(f);
+  await f.created();
+  assert.deepEqual(clipsOf(f.line.at(-1)), [f.clips.ask]);
+  const started = (await f.state()).run!.state as { pins?: Record<string, string> };
+  assert.deepEqual(started.pins, { [subflowId]: subVersion });
+  for (const key of ['4', '7', '1', '#']) await f.press(key);
+  // the goodbye of the subflow plays, then the call is back in the flow of the number
+  assert.deepEqual(clipsOf(f.line.at(-1)), [f.clips.bye]);
+  await f.ended();
+  const now = await f.state();
+  assert.equal(now.interaction.queueId, f.flowQueueId);
+  const state = now.run?.state as { vars: Record<string, unknown>; frames?: unknown[] };
+  assert.deepEqual(state.frames, []);
+  assert.equal(state.vars.account, '[MASKED]');
+  assert.ok(!storedText([now.run?.state, now.interaction.metadata]).includes('471'));
+});

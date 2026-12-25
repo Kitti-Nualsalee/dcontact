@@ -8,14 +8,20 @@
  * - An entry point (web chat widget, LINE Official Account, phone number) is bound to a flow, not to a version,
  *   and only to a flow of its family that has a published version. Unbinding (null) brings back the direct-to-queue behaviour.
  * - Admins write; Supervisors read. Every change writes an audit event in the same transaction.
+ * - #1372 6e a subflow (kind SUBFLOW) is published like a flow and called by SUBFLOW nodes, never bound to an entry
+ *   point. Publishing a flow links it with the published subflows it calls; publishing a subflow is refused while
+ *   a published flow that works with today's version would no longer link with the new one.
  */
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient, withTenantDatabaseTransaction } from '@d-contact/db';
 import {
   FLOW_SCHEMA_VERSION,
   compileFlow,
+  linkSubflows,
   validateBusinessHours,
   type CompiledFlowV1,
+  type CompiledSubflowContract,
+  type SubflowLoader,
   type FlowDiagnostic,
   type FlowDocumentV1,
   type FlowFamily,
@@ -23,6 +29,7 @@ import {
 import { MANAGED_QUEUE_READY } from '@d-contact/router';
 import { FlowError, flowUuid } from './flow-errors.js';
 import { runDetail, runList, runSummary } from './flow-runs.js';
+import { subflowLoader } from './flow-subflows.js';
 
 type Tx = Prisma.TransactionClient;
 
@@ -52,11 +59,16 @@ export interface FlowEntryView {
   revision: number;
 }
 
+export type FlowKind = 'FLOW' | 'SUBFLOW';
+
 export interface FlowSummaryView {
   id: string;
   name: string;
   description: string;
   family: FlowFamily;
+  kind: FlowKind;
+  /** #1372 6e SUBFLOW: the flows whose draft or published version calls it */
+  callers: { id: string; name: string }[];
   revision: number;
   publishedVersion: number | null;
   draftVersion: number | null;
@@ -116,10 +128,11 @@ function parseRevision(value: unknown): number {
 }
 
 /** A blank flow: the trigger goes straight to the end; the designer adds the rest. */
-export function starterDocument(family: FlowFamily): FlowDocumentV1 {
+export function starterDocument(family: FlowFamily, kind: FlowKind = 'FLOW'): FlowDocumentV1 {
   return {
     schemaVersion: FLOW_SCHEMA_VERSION,
     family,
+    ...(kind === 'SUBFLOW' ? { kind, contract: { inputs: [], outputs: [] } } : {}),
     variables: [],
     trigger: { nodeId: 'start', type: 'TRIGGER' },
     nodes: [{ nodeId: 'end', type: 'END', config: {} }],
@@ -131,10 +144,14 @@ export function starterDocument(family: FlowFamily): FlowDocumentV1 {
   };
 }
 
-/** The draft must at least be a document of the flow's family; everything else is a diagnostic. */
-function parseDocument(value: unknown, family: string): Prisma.InputJsonObject {
+/** The draft must at least be a document of the flow's family and kind; everything else is a diagnostic. */
+function parseDocument(value: unknown, family: string, kind: string): Prisma.InputJsonObject {
   const doc = record(value);
-  if (doc.schemaVersion !== FLOW_SCHEMA_VERSION || doc.family !== family)
+  if (
+    doc.schemaVersion !== FLOW_SCHEMA_VERSION ||
+    doc.family !== family ||
+    (doc.kind ?? 'FLOW') !== kind
+  )
     throw new FlowError('VALIDATION_FAILED', { field: 'document' });
   const size = Buffer.byteLength(JSON.stringify(doc), 'utf8');
   if (size > 512 * 1024) throw new FlowError('VALIDATION_FAILED', { field: 'document' });
@@ -240,11 +257,14 @@ async function summaries(tx: Tx, tenantId: string, ids?: string[]): Promise<Flow
     select: { flowId: true, version: true, status: true },
   });
   const bound = await entries(tx, tenantId);
+  const callers = await subflowCallers(tx, tenantId);
   return flows.map((flow) => ({
     id: flow.id,
     name: flow.name,
     description: flow.description,
     family: flow.family as FlowFamily,
+    kind: flow.kind as FlowKind,
+    callers: callers.get(flow.id) ?? [],
     revision: flow.revision,
     publishedVersion:
       versions.find((v) => v.flowId === flow.id && v.status === 'PUBLISHED')?.version ?? null,
@@ -253,6 +273,33 @@ async function summaries(tx: Tx, tenantId: string, ids?: string[]): Promise<Flow
     updatedAt: flow.updatedAt.toISOString(),
     entries: bound.filter((entry) => entry.flowId === flow.id),
   }));
+}
+
+/**
+ * #1372 6e subflow id → the flows whose draft or published version has a SUBFLOW node calling it. A draft counts:
+ * its Admin is about to publish it, and should hear of a change to what it calls
+ */
+async function subflowCallers(
+  tx: Tx,
+  tenantId: string,
+): Promise<Map<string, { id: string; name: string }[]>> {
+  const rows = await tx.$queryRaw<{ subflow: string; id: string; name: string }[]>(Prisma.sql`
+    SELECT DISTINCT lower(node -> 'config' ->> 'flowId') AS subflow, f.id, f.name
+    FROM flow_versions v
+    JOIN flows f ON f.tenant_id = v.tenant_id AND f.id = v.flow_id
+    CROSS JOIN LATERAL jsonb_array_elements(
+      CASE WHEN jsonb_typeof(v.document -> 'nodes') = 'array' THEN v.document -> 'nodes' ELSE '[]'::jsonb END
+    ) node
+    WHERE v.tenant_id = ${tenantId}::uuid AND v.status IN ('DRAFT', 'PUBLISHED')
+      AND node ->> 'type' = 'SUBFLOW'
+    ORDER BY f.name, f.id`);
+  const callers = new Map<string, { id: string; name: string }[]>();
+  for (const row of rows) {
+    const list = callers.get(row.subflow) ?? [];
+    if (!list.some((caller) => caller.id === row.id)) list.push({ id: row.id, name: row.name });
+    callers.set(row.subflow, list);
+  }
+  return callers;
 }
 
 function versionView(row: {
@@ -315,6 +362,8 @@ export async function diagnose(
   document: unknown,
   /** publishing: hold the schedules and prompt files so none changes before this commits */
   lockReferences = false,
+  /** #1372 6e the flow of the document, so that a subflow calling it back is found */
+  flowId: string = randomUUID(),
 ): Promise<{ diagnostics: FlowDiagnostic[]; compiled: CompiledFlowV1 | null }> {
   const result = compileFlow(document);
   const diagnostics = [...result.diagnostics];
@@ -436,8 +485,63 @@ export async function diagnose(
         path: `references.businessHours.${id}`,
       });
   }
+  // #1372 6e every subflow called must be published, callable and fit the call
+  if (result.compiled.references.subflowIds?.length) {
+    const linked = await linkSubflows(
+      flowId,
+      result.compiled,
+      subflowLoader(tx, tenantId, lockReferences),
+    );
+    if (!linked.ok)
+      diagnostics.push({
+        code: linked.error === 'SUBFLOW_NOT_CALLABLE' ? 'SUBFLOW_UNAVAILABLE' : linked.error,
+        severity: 'error',
+        nodeId: linked.nodeId,
+        message: `subflow ${linked.flowId}: ${linked.error}${linked.detail ? ` (${linked.detail})` : ''}`,
+        path: `references.subflows.${linked.flowId}`,
+      });
+  }
   const blocked = diagnostics.some((d) => d.severity === 'error');
   return { diagnostics, compiled: blocked ? null : result.compiled };
+}
+
+/**
+ * #1372 6e publishing a subflow: each published flow that links today must still link with the new version. A flow
+ * that does not link today is left alone; its own Admin sees why when they open it
+ */
+async function callersStillLink(
+  tx: Tx,
+  tenantId: string,
+  subflowId: string,
+  candidate: CompiledFlowV1,
+): Promise<FlowDiagnostic[]> {
+  const callers = await tx.$queryRaw<
+    { id: string; name: string; compiled: CompiledFlowV1 }[]
+  >(Prisma.sql`
+    SELECT f.id, f.name, v.compiled FROM flows f
+    JOIN flow_versions v ON v.tenant_id = f.tenant_id AND v.id = f.published_version_id
+    WHERE f.tenant_id = ${tenantId}::uuid AND f.id <> ${subflowId}::uuid
+      AND jsonb_array_length(coalesce(v.compiled -> 'references' -> 'subflowIds', '[]'::jsonb)) > 0
+    ORDER BY f.name, f.id`);
+  const published = subflowLoader(tx, tenantId, true);
+  const withCandidate: SubflowLoader = async (flowId, pinned) =>
+    flowId === subflowId && !pinned
+      ? { versionId: 'candidate', compiled: candidate }
+      : published(flowId, pinned);
+  const diagnostics: FlowDiagnostic[] = [];
+  for (const caller of callers) {
+    const after = await linkSubflows(caller.id, caller.compiled, withCandidate);
+    if (after.ok) continue;
+    const before = await linkSubflows(caller.id, caller.compiled, published);
+    if (!before.ok) continue;
+    diagnostics.push({
+      code: after.error === 'SUBFLOW_NOT_CALLABLE' ? 'SUBFLOW_UNAVAILABLE' : after.error,
+      severity: 'error',
+      message: `flow "${caller.name}" would stop working: ${after.error}${after.detail ? ` (${after.detail})` : ''}`,
+      path: `callers.${caller.id}`,
+    });
+  }
+  return diagnostics;
 }
 
 /** The database checks the Admin, the flow and the revision again (dc_voice_routing_update_guard). */
@@ -480,39 +584,53 @@ export class FlowAuthoring {
   async options(actor: FlowActor) {
     return this.tenant(actor.tenantId, async (tx) => {
       await roleOf(tx, actor);
-      const [queues, voiceQueues, schedules, bound, participants, connections] = await Promise.all([
-        tx.queue.findMany({
-          where: { tenantId: actor.tenantId, isActive: true },
-          select: { id: true, name: true },
-          orderBy: [{ name: 'asc' }, { id: 'asc' }],
-        }),
-        voiceQueueIds(tx, actor.tenantId),
-        tx.businessHours.findMany({
-          where: { tenantId: actor.tenantId },
-          select: { id: true, name: true, status: true, timezone: true },
-          orderBy: [{ name: 'asc' }, { id: 'asc' }],
-        }),
-        entries(tx, actor.tenantId),
-        // #1331 who a BOT step hands the chat to, and where an API step calls; a practice bot's script
-        // comes along so the Designer's trial can answer like it
-        tx.automationParticipant.findMany({
-          where: { tenantId: actor.tenantId },
-          select: {
-            id: true,
-            name: true,
-            kind: true,
-            enabled: true,
-            script: true,
-            connectionId: true,
-          },
-          orderBy: [{ name: 'asc' }, { id: 'asc' }],
-        }),
-        tx.flowConnection.findMany({
-          where: { tenantId: actor.tenantId },
-          select: { id: true, name: true, enabled: true },
-          orderBy: [{ name: 'asc' }, { id: 'asc' }],
-        }),
-      ]);
+      const [queues, voiceQueues, schedules, bound, participants, connections, subflows] =
+        await Promise.all([
+          tx.queue.findMany({
+            where: { tenantId: actor.tenantId, isActive: true },
+            select: { id: true, name: true },
+            orderBy: [{ name: 'asc' }, { id: 'asc' }],
+          }),
+          voiceQueueIds(tx, actor.tenantId),
+          tx.businessHours.findMany({
+            where: { tenantId: actor.tenantId },
+            select: { id: true, name: true, status: true, timezone: true },
+            orderBy: [{ name: 'asc' }, { id: 'asc' }],
+          }),
+          entries(tx, actor.tenantId),
+          // #1331 who a BOT step hands the chat to, and where an API step calls; a practice bot's script
+          // comes along so the Designer's trial can answer like it
+          tx.automationParticipant.findMany({
+            where: { tenantId: actor.tenantId },
+            select: {
+              id: true,
+              name: true,
+              kind: true,
+              enabled: true,
+              script: true,
+              connectionId: true,
+            },
+            orderBy: [{ name: 'asc' }, { id: 'asc' }],
+          }),
+          tx.flowConnection.findMany({
+            where: { tenantId: actor.tenantId },
+            select: { id: true, name: true, enabled: true },
+            orderBy: [{ name: 'asc' }, { id: 'asc' }],
+          }),
+          // #1372 6e what a SUBFLOW step may call, with what each takes and gives back
+          tx.$queryRaw<
+            {
+              id: string;
+              name: string;
+              family: FlowFamily;
+              contract: CompiledSubflowContract | null;
+            }[]
+          >(Prisma.sql`
+          SELECT f.id, f.name, f.family, v.compiled -> 'contract' AS contract FROM flows f
+          JOIN flow_versions v ON v.tenant_id = f.tenant_id AND v.id = f.published_version_id
+          WHERE f.tenant_id = ${actor.tenantId}::uuid AND f.kind = 'SUBFLOW'
+          ORDER BY f.name, f.id`),
+        ]);
       return {
         queues: queues.map((queue) => ({ ...queue, voice: voiceQueues.includes(queue.id) })),
         businessHours: schedules,
@@ -532,6 +650,10 @@ export class FlowAuthoring {
           script: participant.kind === 'SIMULATOR' ? participant.script : null,
         })),
         connections,
+        subflows: subflows.map((subflow) => ({
+          ...subflow,
+          contract: subflow.contract ?? { inputs: [], outputs: [] },
+        })),
       };
     });
   }
@@ -543,10 +665,13 @@ export class FlowAuthoring {
     if (input.family !== 'CHAT' && input.family !== 'VOICE')
       throw new FlowError('VALIDATION_FAILED', { field: 'family' });
     const family: FlowFamily = input.family;
+    if (input.kind !== undefined && input.kind !== 'FLOW' && input.kind !== 'SUBFLOW')
+      throw new FlowError('VALIDATION_FAILED', { field: 'kind' });
+    const kind: FlowKind = input.kind ?? 'FLOW';
     const document =
       input.document === undefined
-        ? (starterDocument(family) as unknown as Prisma.InputJsonObject)
-        : parseDocument(input.document, family);
+        ? (starterDocument(family, kind) as unknown as Prisma.InputJsonObject)
+        : parseDocument(input.document, family, kind);
     const correlationId = randomUUID();
     try {
       return await this.tenant(actor.tenantId, async (tx) => {
@@ -557,6 +682,7 @@ export class FlowAuthoring {
             name,
             description,
             family,
+            kind,
             createdByUserId: actor.userId,
             updatedByUserId: actor.userId,
           },
@@ -572,7 +698,7 @@ export class FlowAuthoring {
             updatedByUserId: actor.userId,
           },
         });
-        await audit(tx, actor, flow.id, 'CREATED', { name, family }, draft.id, correlationId);
+        await audit(tx, actor, flow.id, 'CREATED', { name, family, kind }, draft.id, correlationId);
         return (await summaries(tx, actor.tenantId, [flow.id]))[0]!;
       });
     } catch (error) {
@@ -614,7 +740,7 @@ export class FlowAuthoring {
       if (!row) throw new FlowError('NOT_FOUND');
       const { diagnostics } =
         row.status === 'DRAFT'
-          ? await diagnose(tx, actor.tenantId, row.document)
+          ? await diagnose(tx, actor.tenantId, row.document, false, flowId)
           : { diagnostics: [] as FlowDiagnostic[] };
       return { ...versionView(row), document: row.document, diagnostics };
     });
@@ -696,7 +822,7 @@ export class FlowAuthoring {
     return this.tenant(actor.tenantId, async (tx) => {
       await requireAdmin(tx, actor);
       const flow = await lockFlow(tx, actor.tenantId, flowId);
-      const document = parseDocument(input.document, flow.family);
+      const document = parseDocument(input.document, flow.family, flow.kind);
       const draft = await tx.flowVersion.findFirst({
         where: { tenantId: actor.tenantId, flowId, status: 'DRAFT' },
       });
@@ -724,7 +850,7 @@ export class FlowAuthoring {
         saved.id,
         randomUUID(),
       );
-      const { diagnostics } = await diagnose(tx, actor.tenantId, document);
+      const { diagnostics } = await diagnose(tx, actor.tenantId, document, false, flowId);
       return { ...versionView(saved), diagnostics };
     });
   }
@@ -822,9 +948,22 @@ export class FlowAuthoring {
       });
       if (!target) throw new FlowError(targetId ? 'NOT_FOUND' : 'NO_DRAFT');
       // a rollback is checked again: a queue it uses may have been switched off since
-      const { diagnostics, compiled } = await diagnose(tx, actor.tenantId, target.document, true);
+      const { diagnostics, compiled } = await diagnose(
+        tx,
+        actor.tenantId,
+        target.document,
+        true,
+        flowId,
+      );
       if (!compiled) throw new FlowError('NOT_PUBLISHABLE', { diagnostics });
       if (compiled.family !== flow.family) throw new FlowError('FAMILY_MISMATCH');
+      if ((compiled.kind ?? 'FLOW') !== flow.kind)
+        throw new FlowError('VALIDATION_FAILED', { field: 'document' });
+      if (flow.kind === 'SUBFLOW') {
+        const broken = await callersStillLink(tx, actor.tenantId, flowId, compiled);
+        if (broken.length)
+          throw new FlowError('NOT_PUBLISHABLE', { diagnostics: [...diagnostics, ...broken] });
+      }
       const now = new Date();
       const live = await tx.flowVersion.findFirst({
         where: { tenantId: actor.tenantId, flowId, status: 'PUBLISHED' },
@@ -903,6 +1042,7 @@ export class FlowAuthoring {
       if (flowId) {
         const flow = await lockFlow(tx, actor.tenantId, flowId);
         if (flow.family !== (voice ? 'VOICE' : 'CHAT')) throw new FlowError('FAMILY_MISMATCH');
+        if (flow.kind !== 'FLOW') throw new FlowError('SUBFLOW_NOT_BINDABLE');
         if (!flow.publishedVersionId) throw new FlowError('NOT_PUBLISHED');
       }
       const data = {

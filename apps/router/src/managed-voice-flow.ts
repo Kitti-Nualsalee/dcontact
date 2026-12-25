@@ -11,10 +11,12 @@
  */
 import { Prisma } from '@d-contact/db';
 import {
+  activeFlow,
   attachedData,
   FLOW_LIMITS,
   isTerminal,
-  maskSensitive,
+  linkedNodes,
+  maskRun,
   nextWakeAt,
   startRun,
   step,
@@ -40,6 +42,7 @@ import {
   openTransferOf,
 } from './flow-transfer.js';
 import { callerPhoneIdentity, loadFlowCustomer } from './flow-customer.js';
+import { linkedVoiceFlow } from './flow-subflows.js';
 import { callbackRestricted } from './flow-governance.js';
 import {
   VOICEMAIL_MIN_SEC,
@@ -229,13 +232,15 @@ export class ManagedVoiceFlow {
       JOIN flow_versions v ON v.tenant_id=f.tenant_id AND v.id=f.published_version_id
       WHERE f.tenant_id=${tenantId}::uuid AND f.id=${flowId}::uuid AND f.family='VOICE' AND v.compiled IS NOT NULL`;
     if (row?.compiled.family !== 'VOICE') return null;
+    // #1372 6e a new call takes the published version of each subflow; their prompt files count as the flow's
+    const compiled = await linkedVoiceFlow(tx, tenantId, flowId, row.compiled);
     // Deleting a file locks its row and then looks for calls that use it. Holding the rows until this call is
     // stored makes that delete see it. A file being deleted right now is skipped, as if it were gone already
-    const clips = lower(row.compiled.references.promptAssetIds ?? []);
+    const clips = lower(compiled.references.promptAssetIds ?? []);
     if (clips.length)
       await tx.$queryRaw`SELECT id FROM prompt_assets WHERE tenant_id=${tenantId}::uuid
         AND id IN (${Prisma.join(clips.map((id) => Prisma.sql`${id}::uuid`))}) ORDER BY id FOR SHARE SKIP LOCKED`;
-    return { flowId, versionId: row.versionId, compiled: row.compiled };
+    return { flowId, versionId: row.versionId, compiled };
   }
 
   /** Starts the flow of a call the runtime has just stored in phase `FLOW`. */
@@ -326,10 +331,7 @@ export class ManagedVoiceFlow {
       if (leg.wake) await this.rewake(tx, tenantId, run, now);
       return leg.actions.length ? { kind: 'OPEN', actions: leg.actions } : null;
     }
-    const { compiled } = (await tx.flowVersion.findFirstOrThrow({
-      where: { tenantId, id: run.versionId },
-      select: { compiled: true },
-    })) as unknown as { compiled: CompiledFlowV1 };
+    const compiled = await this.compiledOf(tx, tenantId, run);
     const wait = run.state.wait;
     let engineEvent: FlowEvent | null =
       event.type === 'bot.leg' || event.type === 'transfer.leg'
@@ -342,7 +344,7 @@ export class ManagedVoiceFlow {
     const actions: VoiceFlowAction[] = [];
     if (event.type === 'due' && wait?.kind === 'PARTICIPANT') {
       // #1365 a voice bot: its kept answer, the call to dial, or the session's own time limit
-      const node = compiled.nodes[wait.nodeId];
+      const node = activeFlow(compiled, run.state)?.nodes[wait.nodeId];
       const ringSec =
         (node?.config as { turnTimeoutSec?: number } | undefined)?.turnTimeoutSec ?? 10;
       const bot = await voiceBotDue(tx, tenantId, run, now, ringSec);
@@ -392,6 +394,15 @@ export class ManagedVoiceFlow {
     }
     const outcome = await this.apply(tx, tenantId, run, compiled, result, env);
     return { kind: outcome.kind, actions: [...actions, ...outcome.actions] };
+  }
+
+  /** #1372 6e the flow of a run as the engine runs it: with the subflow versions it started with. */
+  private async compiledOf(tx: Tx, tenantId: string, run: RunRow): Promise<CompiledFlowV1> {
+    const { compiled } = (await tx.flowVersion.findFirstOrThrow({
+      where: { tenantId, id: run.versionId },
+      select: { compiled: true },
+    })) as unknown as { compiled: CompiledFlowV1 };
+    return linkedVoiceFlow(tx, tenantId, run.flowId, compiled, run.state.pins);
   }
 
   /** A due run with nothing to do yet: wake it at `at`, or at the time its wait ends. */
@@ -713,7 +724,7 @@ export class ManagedVoiceFlow {
     // the bot's leg goes first, so the caller is off it before the flow plays or queues
     actions.unshift(...(await closeVoiceBotSessions(tx, tenantId, run.id, state, env.now)));
     const terminal = isTerminal(state);
-    if (terminal) state = { ...state, vars: maskSensitive(compiled, state) };
+    if (terminal) state = maskRun(compiled, state);
     const waitsForBot = polling && state.wait?.kind === 'PARTICIPANT';
     const wakeAt = terminal
       ? null
@@ -722,7 +733,7 @@ export class ManagedVoiceFlow {
         : state.wait?.kind === 'VOICEMAIL'
           ? voicemailPromptDeadline(
               state.wait.expiresAt,
-              voicemailMaxSec(compiled, state.wait.nodeId),
+              voicemailMaxSec(compiled, state, state.wait.nodeId),
             )
           : nextWakeAt(state);
     await tx.$executeRaw`
@@ -747,7 +758,7 @@ export class ManagedVoiceFlow {
       clips.map((id) => [id, (lengths.get(id) ?? 0) / 1_000]),
     );
     const queueStatus: Record<string, QueueStatusSnapshot> = {};
-    for (const node of Object.values(compiled.nodes)) {
+    for (const node of linkedNodes(compiled)) {
       const config = node.config as { kind?: string; queueId?: string };
       if (node.type !== 'CONDITION' || config.kind !== 'QUEUE_STATUS') continue;
       const queueId = String(config.queueId).toLowerCase();
@@ -1084,7 +1095,7 @@ export class ManagedVoiceFlow {
   > {
     const wait = run.state.wait;
     if (wait?.kind !== 'VOICEMAIL') return undefined;
-    const maxSec = voicemailMaxSec(compiled, wait.nodeId);
+    const maxSec = voicemailMaxSec(compiled, run.state, wait.nodeId);
     const row = await openVoicemailOf(tx, tenantId, run.interactionId, wait.token);
     const failed = async (reason: string) => {
       if (row) await discardVoicemail(tx, tenantId, row.id, now);
@@ -1201,12 +1212,8 @@ export class ManagedVoiceFlow {
       await discardVoicemail(tx, tenantId, row.id, now);
       return;
     }
-    const { compiled } = (await tx.flowVersion.findFirstOrThrow({
-      where: { tenantId, id: run.versionId },
-      select: { compiled: true },
-    })) as unknown as { compiled: CompiledFlowV1 };
-    const maxSec =
-      (compiled.nodes[wait.nodeId]?.config as { maxSec?: number } | undefined)?.maxSec ?? 60;
+    const compiled = await this.compiledOf(tx, tenantId, run);
+    const maxSec = voicemailMaxSec(compiled, run.state, wait.nodeId);
     await this.endVoicemail(tx, tenantId, run, row, maxSec, now, false);
   }
 
@@ -1293,8 +1300,14 @@ export class ManagedVoiceFlow {
   }
 }
 
-function voicemailMaxSec(compiled: CompiledFlowV1, nodeId: string): number {
-  return (compiled.nodes[nodeId]?.config as { maxSec?: number } | undefined)?.maxSec ?? 60;
+/** the wait's node is one of the flow running now, maybe a subflow (#1372 6e) */
+function voicemailMaxSec(
+  compiled: CompiledFlowV1,
+  run: Pick<FlowRunState, 'frames'>,
+  nodeId: string,
+): number {
+  const node = activeFlow(compiled, run)?.nodes[nodeId];
+  return (node?.config as { maxSec?: number } | undefined)?.maxSec ?? 60;
 }
 
 /**

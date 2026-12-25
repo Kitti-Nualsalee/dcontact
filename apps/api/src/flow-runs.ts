@@ -63,6 +63,8 @@ export interface FlowRunDetailView extends FlowRunItemView {
   trace: FlowTraceEntry[];
   traceDropped: number;
   valuesHidden: boolean;
+  /** #1372 6e names of the subflows the trace went through (`FlowTraceEntry.flowId`) */
+  subflows: { id: string; name: string }[];
 }
 
 function parseDays(value: unknown): number {
@@ -323,6 +325,7 @@ function pathOnly(entry: FlowTraceEntry): FlowTraceEntry {
     type: entry.type,
     ...(entry.port !== undefined ? { port: entry.port } : {}),
     ...(entry.note !== undefined ? { note: entry.note } : {}),
+    ...(entry.flowId !== undefined ? { flowId: entry.flowId } : {}),
   };
 }
 
@@ -342,10 +345,21 @@ export async function runDetail(
     WHERE r.tenant_id = ${tenantId}::uuid AND r.flow_id = ${flowId}::uuid AND r.id = ${runId}::uuid`);
   if (!row) throw new FlowError('NOT_FOUND');
   const trace = (row.state.trace ?? []) as FlowTraceEntry[];
+  const subflowIds = [
+    ...new Set(trace.map((entry) => entry.flowId).filter((id): id is string => !!id)),
+  ];
+  const subflows = subflowIds.length
+    ? await tx.flow.findMany({
+        where: { tenantId, id: { in: subflowIds } },
+        select: { id: true, name: true },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
+      })
+    : [];
   return {
     ...itemView(row),
     trace: showValues ? trace : trace.map(pathOnly),
     traceDropped: row.state.traceDropped ?? 0,
     valuesHidden: !showValues && trace.some((entry) => entry.value !== undefined),
+    subflows,
   };
 }

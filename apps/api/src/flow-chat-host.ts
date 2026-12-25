@@ -18,7 +18,8 @@ import { Prisma } from '@d-contact/db';
 import {
   attachedData,
   isTerminal,
-  maskSensitive,
+  linkedNodes,
+  maskRun,
   nextWakeAt,
   startRun,
   step,
@@ -37,6 +38,7 @@ import {
   simulateParticipant,
 } from '@d-contact/flow-engine';
 import { redactText, redactValues } from './flow-automation-redact.js';
+import { linkedFlow } from './flow-subflows.js';
 import {
   automationRestricted,
   completeChatInFlow,
@@ -155,7 +157,13 @@ export class FlowChatHost {
     return {
       flowId: entry.flowId,
       versionId: flow.publishedVersionId,
-      compiled: version.compiled as unknown as CompiledFlowV1,
+      // #1372 6e a new run takes the published version of each subflow it calls
+      compiled: await linkedFlow(
+        tx,
+        tenantId,
+        entry.flowId,
+        version.compiled as unknown as CompiledFlowV1,
+      ),
     };
   }
 
@@ -282,7 +290,14 @@ export class FlowChatHost {
       where: { tenantId, id: run.flow_version_id },
       select: { compiled: true },
     });
-    const compiled = version.compiled as unknown as CompiledFlowV1;
+    // #1372 6e the run goes on with the subflow versions it started with
+    const compiled = await linkedFlow(
+      tx,
+      tenantId,
+      run.flow_id,
+      version.compiled as unknown as CompiledFlowV1,
+      run.state.pins,
+    );
     const env = await this.environment(tx, tenantId, run.interaction_id, compiled);
     const result = step(compiled, run.state, event, env);
     if (result.ignored) return { queued: false, closed: false };
@@ -303,7 +318,7 @@ export class FlowChatHost {
       compiled.references.businessHoursIds,
     );
     const queueStatus: Record<string, QueueStatusSnapshot> = {};
-    for (const node of Object.values(compiled.nodes)) {
+    for (const node of linkedNodes(compiled)) {
       const config = record(node.config);
       if (node.type !== 'CONDITION' || config.kind !== 'QUEUE_STATUS') continue;
       const queueId = String(config.queueId).toLowerCase();
@@ -465,7 +480,7 @@ export class FlowChatHost {
     const terminal = isTerminal(state);
     const wakeAt = terminal ? null : nextWakeAt(state);
     // what the customer typed into a sensitive variable is not kept once the flow no longer needs it
-    if (terminal) state = { ...state, vars: maskSensitive(compiled, state) };
+    if (terminal) state = maskRun(compiled, state);
     await tx.$executeRaw(Prisma.sql`
       UPDATE flow_runs SET state = ${JSON.stringify(state)}::jsonb, status = ${state.status},
         outcome = ${state.outcome?.kind ?? null},
