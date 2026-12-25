@@ -1401,7 +1401,8 @@
       "keyDuplicate": "Row {{row}} repeats the key {{key}}",
       "tooLong": "Row {{row}}, {{column}}: up to {{count}} characters",
       "number": "Row {{row}}, {{column}}: enter a number",
-      "boolean": "Row {{row}}, {{column}}: choose Yes, No or empty"
+      "boolean": "Row {{row}}, {{column}}: choose Yes, No or empty",
+      "tooLarge": "The table is too large to save. Shorten values or remove rows."
     },
     "csv": {
       "import": "Import CSV",

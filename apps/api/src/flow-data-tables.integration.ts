@@ -328,3 +328,100 @@ test('#1372 6f a flow looks a table up: checked when saved, held while published
   assert.deepEqual(await chat(' bkk'), ['Branch?', 'Open 07:00-22:00']);
   assert.deepEqual(await chat('cnx'), ['Branch?', 'Unknown']);
 });
+
+test('#1372 6f limits a table by size, keeps labels plain, and audits a change of values alone', async () => {
+  const f = await fixture();
+  const table = await tables.create(f.admin, { name: 'Big', columns: COLUMNS, rows: ROWS });
+  const failure = await rejects(
+    tables.update(f.admin, table.id, {
+      name: 'Big',
+      columns: Array.from({ length: 10 }, (_, i) => ({ key: `c${i}`, type: 'string' })),
+      rows: Array.from({ length: 1000 }, (_, r) => [
+        `k${r}`,
+        ...Array.from({ length: 10 }, () => '\u0e01'.repeat(200)),
+      ]),
+      expectedRevision: 1,
+    }),
+    'VALIDATION_FAILED',
+  );
+  assert.equal(failure.detail.field, 'rows.size');
+  const label = await rejects(
+    tables.create(f.admin, {
+      name: 'Bell',
+      columns: [{ key: 'a', label: 'x\u0007', type: 'string' }],
+    }),
+    'VALIDATION_FAILED',
+  );
+  assert.equal(label.detail.field, 'columns.0.label');
+  // the same number of rows with other values still shows as a change
+  await tables.update(f.admin, table.id, {
+    name: 'Big',
+    columns: COLUMNS,
+    rows: [ROWS[0], ['CNX', '10:00-16:00', true]],
+    expectedRevision: 1,
+  });
+  const [updated] = await owner.flowDataTableAuditEvent.findMany({
+    where: { tenantId: f.tenantId, tableId: table.id, action: 'UPDATED' },
+  });
+  assert.notDeepEqual(updated!.before, updated!.after);
+  assert.ok(!JSON.stringify(updated).includes('10:00-16:00'));
+});
+
+test('#1372 6f a table a chat still in a flow may look up is not deleted', async () => {
+  const f = await fixture();
+  const table = await tables.create(f.admin, { name: 'Branches', columns: COLUMNS, rows: ROWS });
+  const main = await authoring.create(f.admin, { name: 'Main', family: 'CHAT' });
+  await authoring.saveDraft(f.admin, main.id, { document: lookupDoc(table.id, f.queueId) });
+  await authoring.publish(f.admin, main.id, {});
+  const saved = await saveWebchatWidget(
+    application,
+    f.admin,
+    {
+      expectedRevision: 0,
+      enabled: true,
+      queueId: f.queueId,
+      allowedOrigins: ['https://shop.test/'],
+      greetingTh: 'th',
+      greetingEn: 'en',
+      maxChatsPerAgent: 2,
+      idleTimeoutSec: 600,
+    },
+    'test',
+  );
+  await authoring.bindEntry(f.admin, 'WEBCHAT_WIDGET', saved.widget.id!, {
+    flowId: main.id,
+    expectedRevision: 1,
+  });
+  const service = new WebchatService(application, new WebchatHub(), {
+    now: () => new Date(),
+    flows: createChatFlowHost(() => new Date()),
+  });
+  const session = await service.startSession(f.tenantId, saved.widget.id!, {
+    origin: 'https://shop.test',
+    locale: 'en',
+  });
+  await service.visitorSend(f.tenantId, session.sessionId, session.token, {
+    clientMessageId: randomUUID(),
+    text: 'hi',
+  });
+  await service.settled();
+  // the flow no longer looks it up, but the chat asked for a branch still runs the version that does
+  const plain = lookupDoc(table.id, f.queueId) as unknown as {
+    nodes: { nodeId: string }[];
+    edges: { source: { nodeId: string; portId: string }; target: { nodeId: string } }[];
+  };
+  plain.nodes = plain.nodes.filter((node) => node.nodeId !== 'find');
+  plain.edges = plain.edges
+    .filter((edge) => edge.source.nodeId !== 'find')
+    .map((edge) =>
+      edge.target.nodeId === 'find' ? { ...edge, target: { nodeId: 'open' } } : edge,
+    );
+  const published = (await authoring.detail(f.admin, main.id)).versions.find(
+    (version) => version.status === 'PUBLISHED',
+  )!;
+  await authoring.createDraft(f.admin, main.id, { fromVersionId: published.id });
+  await authoring.saveDraft(f.admin, main.id, { document: plain as unknown as FlowDocumentV1 });
+  await authoring.publish(f.admin, main.id, {});
+  assert.deepEqual((await tables.list(f.admin)).tables[0]!.usedBy, []);
+  await rejects(tables.remove(f.admin, table.id), 'IN_USE');
+});

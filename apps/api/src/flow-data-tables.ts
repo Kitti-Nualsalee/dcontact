@@ -83,7 +83,12 @@ export function parseColumns(value: unknown): DataTableColumn[] {
     keys.add(key);
     if (!TYPES.includes(column.type as DataTableColumnType)) throw invalid(`columns.${i}.type`);
     const label = column.label === undefined ? '' : column.label;
-    if (typeof label !== 'string' || [...label].length > LABEL_MAX)
+    // eslint-disable-next-line no-control-regex
+    if (
+      typeof label !== 'string' ||
+      [...label].length > LABEL_MAX ||
+      /[\u0000-\u001f\u007f]/.test(label)
+    )
       throw invalid(`columns.${i}.label`);
     return {
       key,
@@ -112,7 +117,7 @@ function parseValue(value: unknown, type: DataTableColumnType, field: string): F
 export function parseRows(value: unknown, columns: readonly DataTableColumn[]): FlowScalar[][] {
   if (!Array.isArray(value) || value.length > FLOW_LIMITS.dataTableRows) throw invalid('rows');
   const keys = new Set<string>();
-  return value.map((item, i) => {
+  const rows = value.map((item, i) => {
     if (!Array.isArray(item) || item.length !== columns.length + 1) throw invalid(`rows.${i}`);
     const key = item[0];
     if (
@@ -130,6 +135,10 @@ export function parseRows(value: unknown, columns: readonly DataTableColumn[]): 
       ),
     ];
   });
+  // what a host loads whole for each lookup stays small
+  if (Buffer.byteLength(JSON.stringify(rows)) > FLOW_LIMITS.dataTableBytes)
+    throw invalid('rows.size');
+  return rows;
 }
 
 async function roleOf(tx: Tx, actor: DataTableActor): Promise<'ADMIN' | 'SUPERVISOR'> {
@@ -201,11 +210,15 @@ const summary = (row: TableRow, usedBy: { id: string; name: string }[] = []): Da
   usedBy,
 });
 
-const snapshot = (row: Pick<TableRow, 'name' | 'description' | 'columns' | 'row_count'>) => ({
+const snapshot = (
+  row: Pick<TableRow, 'name' | 'description' | 'columns' | 'row_count' | 'revision'>,
+) => ({
   name: row.name,
   description: row.description,
   columns: row.columns as unknown as Prisma.InputJsonArray,
   rowCount: row.row_count,
+  // a change of values alone still differs, without keeping the values
+  revision: row.revision,
 });
 
 async function audit(

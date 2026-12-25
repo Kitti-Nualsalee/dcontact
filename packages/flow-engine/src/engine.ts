@@ -1183,7 +1183,8 @@ class Execution {
         const table = this.env.dataTables?.[config.tableId.toLowerCase()];
         if (!table) throw new NodeFailure('DATA_TABLE_UNAVAILABLE');
         const key = dataTableKey(this.resolve(config.key));
-        const row = key ? table.rows[key] : undefined;
+        // own rows only: a key such as "constructor" is not a row
+        const row = key && Object.hasOwn(table.rows, key) ? table.rows[key] : undefined;
         if (!row) return this.take(node, 'notFound');
         // a column the table no longer has, or a value the row does not have, leaves its variable as it was
         for (const { column, var: target } of config.assign ?? []) {

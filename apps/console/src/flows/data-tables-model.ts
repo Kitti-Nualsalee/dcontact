@@ -45,7 +45,8 @@ export type DraftProblem =
   | { kind: 'keyDuplicate'; row: number }
   | { kind: 'tooLong'; row: number; column: number }
   | { kind: 'number'; row: number; column: number }
-  | { kind: 'boolean'; row: number; column: number };
+  | { kind: 'boolean'; row: number; column: number }
+  | { kind: 'tooLarge' };
 
 let next = 0;
 export const uid = () => `u${++next}`;
@@ -77,7 +78,11 @@ export function parseCell(text: string, type: DataTableColumnType): FlowScalar |
   if (!trimmed) return null;
   if (type === 'string') return text;
   if (type === 'number') {
-    const value = Number(trimmed.replace(/,/g, ''));
+    // commas only as thousands separators: "1,200" is 1200, "1,2" is not a number
+    const plain = /^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(trimmed)
+      ? trimmed.replace(/,/g, '')
+      : trimmed;
+    const value = plain ? Number(plain) : NaN;
     return Number.isFinite(value) ? value : undefined;
   }
   const word = trimmed.toLowerCase();
@@ -120,6 +125,10 @@ export function problemsOf(draft: TableDraft): DraftProblem[] {
         problems.push({ kind: 'tooLong', row: index, column: at });
     });
   });
+  if (!problems.length) {
+    const size = new TextEncoder().encode(JSON.stringify(inputOf(draft).rows)).length;
+    if (size > FLOW_LIMITS.dataTableBytes) problems.push({ kind: 'tooLarge' });
+  }
   return problems;
 }
 
@@ -167,11 +176,15 @@ export function placeOf(
 
 // --- CSV -------------------------------------------------------------------------------------
 
-/** a cell a spreadsheet would run as a formula is written with a leading quote, and read back without it */
-const FORMULA = /^[=+\-@\t\r]/;
+/**
+ * a cell a spreadsheet would run as a formula (spaces before it too) is written with a leading quote, and so is a cell
+ * that starts with a quote itself, so that reading back takes exactly one off and every value comes back as it was
+ */
+const formula = (text: string) => /^[\t\r]/.test(text) || /^[=+\-@]/.test(text.trimStart());
+const quoted = (text: string) => formula(text) || text.startsWith("'");
 
 function csvCell(text: string): string {
-  const safe = FORMULA.test(text) ? `'${text}` : text;
+  const safe = quoted(text) ? `'${text}` : text;
   return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 
@@ -221,7 +234,8 @@ export function parseCsv(text: string): string[][] {
   return rows.filter((line) => line.some((value) => value.trim() !== ''));
 }
 
-const unquote = (text: string) => (/^'[=+\-@\t\r]/.test(text) ? text.slice(1) : text);
+const unquote = (text: string) =>
+  text.startsWith("'") && quoted(text.slice(1)) ? text.slice(1) : text;
 
 export type CsvResult =
   | { ok: true; draft: TableDraft; added: string[] }

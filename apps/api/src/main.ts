@@ -1,3 +1,4 @@
+import { json } from 'body-parser';
 import { INTERNAL_CHAT_MEDIA } from './internal-chat-files.js';
 import { configuredInternalChatMedia } from './internal-chat-media.js';
 import { startInternalChatRetention } from './internal-chat-retention.js';
@@ -1305,6 +1306,8 @@ class AppModule {}
 async function bootstrap(): Promise<void> {
   // rawBody: the LINE signature is computed over the bytes actually received; re-serializing then verifying fails (#359 §B)
   const app = await NestFactory.create(AppModule, { rawBody: true });
+  // #1372 6f a data table is saved whole (FLOW_LIMITS.dataTableBytes); this runs before the default 100 kB parser
+  app.use('/api/v1/flow-data-tables', json({ limit: '5mb' }));
   app.enableCors({
     origin: process.env.WORKSPACE_ORIGIN ?? 'http://localhost:5173',
     allowedHeaders: [

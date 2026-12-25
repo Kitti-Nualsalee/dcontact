@@ -79,6 +79,8 @@ export const FLOW_LIMITS = Object.freeze({
   dataTableColumns: 10,
   dataTableRows: 1_000,
   dataTableValueLength: 200,
+  /** #1372 6f the rows of a table as JSON, in UTF-8 bytes: under what the API takes in one request */
+  dataTableBytes: 4_000_000,
 } as const);
 
 /** #1372 6f the type of a value in a data table column, as variables have */

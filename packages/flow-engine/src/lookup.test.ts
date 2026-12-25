@@ -155,3 +155,10 @@ test('#1372 6f a table the host did not load fails to the fallback', () => {
   assert.deepEqual(texts(lost.effects), ['Bye']);
   assert.ok(lost.run.trace.some((entry) => entry.note === 'failed:DATA_TABLE_UNAVAILABLE'));
 });
+
+test('#1372 6f a key that names an object property is not a row', () => {
+  for (const key of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+    const result = answer(compile(lookupFlow()), key);
+    assert.deepEqual(texts(result.effects), ['Unknown'], key);
+  }
+});

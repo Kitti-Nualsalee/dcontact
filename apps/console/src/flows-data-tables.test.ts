@@ -189,3 +189,37 @@ test('#1372 6f CSV goes out and comes back the same, and a formula is never run'
     ['1', '2'],
   ]);
 });
+
+test('#1372 6f CSV keeps a value that starts with a quote or spaces before a formula', () => {
+  const values = ["'=abc", ' =cmd', "'hello", '\tx', '-5', 'plain'];
+  const draft = draftOf({
+    ...branches,
+    rows: values.map((value, i) => [`k${i}`, value, null, null]),
+  });
+  const csv = toCsv(draft);
+  assert.ok(!/\n =cmd/.test(csv) && csv.includes("' =cmd"));
+  const back = fromCsv(draftOf({ ...branches, rows: [] }), csv);
+  assert.ok(back.ok);
+  assert.deepEqual(
+    back.draft.rows.map((row) => row.cells[1]),
+    values,
+  );
+  // a quote someone typed in a hand-made file stays
+  const hand = fromCsv(draftOf(branches), "key,hours\nBKK,'open\n");
+  assert.ok(hand.ok);
+  assert.equal(hand.draft.rows[0]!.cells[1], "'open");
+});
+
+test('#1372 6f a number cell takes commas only as thousands separators', () => {
+  const draft = draftOf(branches);
+  const withSeats = (seats: string) => ({
+    ...draft,
+    rows: [{ uid: 'r', cells: ['BKK', '', '', seats] }],
+  });
+  assert.deepEqual(inputOf(withSeats('1,200')).rows[0]!.at(-1), 1200);
+  assert.deepEqual(
+    problemsOf(withSeats('1,2')).map((problem) => problem.kind),
+    ['number'],
+  );
+  assert.deepEqual(problemsOf(withSeats('  ')), []);
+});

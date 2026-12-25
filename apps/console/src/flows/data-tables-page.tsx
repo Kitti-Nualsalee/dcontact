@@ -43,6 +43,10 @@ const TABLE_ERRORS = ['NAME_TAKEN', 'IN_USE', 'REVISION_CONFLICT'];
 
 function tableError(t: FlowT, error: unknown): string {
   const code = (error as { code?: string } | undefined)?.code;
+  const field = (error as { field?: string } | undefined)?.field;
+  // the server refuses a table larger than it keeps, before or after reading it
+  if ((error as { status?: number } | undefined)?.status === 413 || field === 'rows.size')
+    return t('dataTables.problem.tooLarge');
   return code && TABLE_ERRORS.includes(code)
     ? t(`dataTables.error.${code}` as never)
     : errorText(t, error);
@@ -306,6 +310,8 @@ function problemText(t: FlowT, problem: DraftProblem, draft: TableDraft): string
         row: problem.row + 1,
         column: column(problem.column),
       });
+    case 'tooLarge':
+      return t('dataTables.problem.tooLarge');
     case 'boolean':
       return t('dataTables.problem.boolean', {
         row: problem.row + 1,
