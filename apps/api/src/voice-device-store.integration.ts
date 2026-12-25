@@ -72,11 +72,15 @@ async function setup(t: TestContext) {
       return { leaseId: input.workSessionLeaseId } as never;
     },
   } as unknown as AgentSipCredentialService;
-  const store = new VoiceDeviceStore(application, {
+  const options = {
     sipCredentials,
-    sipRegistrations: { flush: (registration) => flushed.push(registration.workSessionLeaseId) },
+    sipRegistrations: {
+      flush: (registration: { workSessionLeaseId: string }) =>
+        flushed.push(registration.workSessionLeaseId),
+    },
     now: () => new Date(clock),
-  });
+  };
+  const store = new VoiceDeviceStore(application, options);
 
   t.after(async () => {
     const tenants = [tenantA, tenantB];
@@ -105,6 +109,8 @@ async function setup(t: TestContext) {
     agentB,
     me,
     store,
+    /** a store of an API process that starts now */
+    restart: () => new VoiceDeviceStore(application, { ...options, startedAt: new Date(clock) }),
     flushed,
     issued,
     advance: (ms: number) => {
@@ -487,6 +493,47 @@ test('a lost voice device makes an idle AVAILABLE Agent not ready but leaves a c
   ]);
   assert.equal((await f.latestState())?.state, 'AVAILABLE');
   assert.deepEqual(await f.audit(), ['REGISTERED', 'ATTACHED', 'LOST']);
+});
+
+test('after an API restart a device has time to reconnect before the Agent is made not ready', async (t) => {
+  const f = await setup(t);
+  const desk = await f.register();
+  const leaseId = await f.lease();
+  await f.store.attach(f.me, {
+    leaseId,
+    deviceId: desk.deviceId,
+    expectedDeviceId: null,
+    correlationId: 'c',
+  });
+  await f.state('AVAILABLE');
+  const swept = async (store: VoiceDeviceStore) =>
+    (await store.sweep())
+      .filter((item) => item.tenantId === f.tenantA)
+      .map((item) => item.deviceId);
+
+  // the API was away for a minute: the device is past its timeout but had nothing to talk to
+  f.advance(60_000);
+  const restarted = f.restart();
+  f.advance(30_000);
+  assert.deepEqual(await swept(restarted), []);
+  assert.equal((await f.latestState())?.state, 'AVAILABLE');
+
+  // it came back, then went silent while the API was up: the usual timeout applies, recovery time or not
+  assert.equal((await restarted.seen(f.me, desk.deviceId, desk.connectionId)).held, true);
+  f.advance(46_000);
+  assert.deepEqual(await swept(restarted), [desk.deviceId]);
+  assert.deepEqual(await f.latestState(), { state: 'BREAK', reason: 'voice_device_lost' });
+
+  // one that never comes back is lost once the recovery time is over
+  await f.register(f.me, { deviceId: desk.deviceId });
+  await f.state('AVAILABLE');
+  f.advance(60_000);
+  const again = f.restart();
+  f.advance(89_000);
+  assert.deepEqual(await swept(again), []);
+  f.advance(1_000);
+  assert.deepEqual(await swept(again), [desk.deviceId]);
+  assert.deepEqual(await f.latestState(), { state: 'BREAK', reason: 'voice_device_lost' });
 });
 
 test('only the attached device that is not a simulator gets the SIP credential; readiness needs SIP and a microphone', async (t) => {

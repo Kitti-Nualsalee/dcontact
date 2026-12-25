@@ -539,8 +539,9 @@ const embedOrigins = new EmbedOriginService(prisma, {
       void leaseSignals.forward?.notifyEmbedOriginRevoked(tenantId, origin),
   },
 });
+const startedAt = new Date();
 const workSessionLeases = new WorkSessionLeases(prisma, {
-  startedAt: new Date(),
+  startedAt,
   signals: {
     signal: (tenantId, userId, signal) =>
       void leaseSignals.forward?.signalLease(tenantId, userId, signal),
@@ -658,6 +659,7 @@ leaseSignals.forward = socketAdapter;
 const deviceHubConfig = resolveDeviceHub(process.env);
 const voiceDeviceStore = deviceHubConfig.enabled
   ? new VoiceDeviceStore(prisma, {
+      startedAt,
       sipCredentials: agentSipCredentials,
       sipRegistrations: workSessionLeases.sipRegistrationSink(),
     })
