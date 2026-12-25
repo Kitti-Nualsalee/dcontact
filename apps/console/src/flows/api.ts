@@ -90,7 +90,7 @@ export interface BusinessHoursSchedule {
   usedBy: { id: string; name: string }[];
 }
 
-export type FlowRunOutcome = 'QUEUED' | 'ENDED' | 'ABANDONED' | 'FAILED';
+export type FlowRunOutcome = 'QUEUED' | 'ENDED' | 'TRANSFERRED' | 'ABANDONED' | 'FAILED';
 
 export interface FlowRunQuery {
   days?: number;

@@ -68,6 +68,7 @@ export function portLabel(t: FlowT, node: FlowNode, portId: string, language: st
     return t(`port.${node.type === 'BOT' ? 'bot' : 'api'}.${portId}` as never);
   if (node.type === 'CALLBACK') return t(`port.callback.${portId}` as never);
   if (node.type === 'VOICEMAIL') return t(`port.voicemail.${portId}` as never);
+  if (node.type === 'TRANSFER') return t(`port.transfer.${portId}` as never);
   return (RESERVED_PORT_IDS as readonly string[]).includes(portId)
     ? t(`port.${portId}` as never)
     : portId;
@@ -139,6 +140,11 @@ export function nodeSummary(
       return node.config.queueId
         ? t('nodeSummary.voicemail', { seconds: node.config.maxSec })
         : t('nodeSummary.noQueue');
+    case 'TRANSFER':
+      // #1372 6d the number the caller goes to, as the Admin wrote it
+      return node.config.number
+        ? t('nodeSummary.transfer', { number: node.config.number })
+        : t('nodeSummary.noNumber');
     case 'QUEUE':
       return 'value' in node.config.queue && !node.config.queue.value
         ? t('nodeSummary.noQueue')

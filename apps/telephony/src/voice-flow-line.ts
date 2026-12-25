@@ -19,6 +19,10 @@ const BOT_PARK_TIMEOUT_SEC = 960;
  * leg joined to the caller would stay up (and cost the trunk) if the flow lost track of it. Above the 900 s session limit
  */
 export const BOT_MAX_TALK_SEC = 960;
+/** #1372 6d a call handed to an outside number has no flow behind it any more; this only bounds a line left open */
+export const TRANSFER_MAX_TALK_SEC = 4 * 60 * 60;
+/** #1372 6d an answered outside leg waits this long to be joined (the router joins it on the answer) */
+const TRANSFER_PARK_TIMEOUT_SEC = 30;
 /** #1372 6c the tone after the prompt of a message: speak now */
 export const VOICEMAIL_TONE = 'tone_stream://%(500,0,800)';
 
@@ -194,6 +198,93 @@ export class VoiceFlowLine implements ManagedVoiceFlowPort {
       if (reply.startsWith('+OK')) return 'DIALING';
       this.bots.delete(bot.legUuid);
       return 'UNAVAILABLE';
+    });
+  }
+
+  /**
+   * #1372 6d calls an outside number a TRANSFER step hands the caller to, over the tenant's outside route and with
+   * the tenant's caller ID. Its answer and end are reported like a bot's leg (`bot.leg`); the router then joins it.
+   */
+  async dialTransfer(
+    call: ManagedVoiceFlowCall,
+    transfer: { legUuid: string; number: string; ringSec: number },
+  ): Promise<'DIALING' | 'UNAVAILABLE' | 'GONE'> {
+    const channel = this.channel(call);
+    if (
+      !uuid.test(transfer.legUuid) ||
+      !Number.isInteger(transfer.ringSec) ||
+      transfer.ringSec < 1 ||
+      transfer.ringSec > 300
+    )
+      throw new Error('VOICE_FLOW_INVALID_TRANSFER');
+    return this.logged('dial transfer', call, async () => {
+      this.bots.set(transfer.legUuid, call);
+      if (!(await this.exists(call))) {
+        this.bots.delete(transfer.legUuid);
+        return 'GONE';
+      }
+      if (await this.legExists(transfer.legUuid)) return 'DIALING';
+      // the same route an Agent's outside call takes: the number and the tenant's countries are checked there
+      const route = await this.options.botRoute?.(call.tenantId, transfer.number);
+      if (!route) {
+        this.bots.delete(transfer.legUuid);
+        return 'UNAVAILABLE';
+      }
+      const variables = {
+        ...route.variables,
+        origination_uuid: transfer.legUuid,
+        originate_timeout: String(transfer.ringSec),
+        ignore_display_updates: 'true',
+        park_timeout: String(TRANSFER_PARK_TIMEOUT_SEC),
+        execute_on_answer: `'sched_hangup +${TRANSFER_MAX_TALK_SEC} ALLOTTED_TIMEOUT'`,
+        // its events go to the flow only, as a bot's leg (main.ts)
+        dcontact_bot_call: channel,
+      };
+      const reply = (
+        await this.options.esl.request(
+          `bgapi originate {${Object.entries(variables)
+            .map(([name, value]) => `${name}=${value}`)
+            .join(',')}}${route.dialString} &park()`,
+        )
+      ).trim();
+      if (reply.startsWith('+OK')) return 'DIALING';
+      this.bots.delete(transfer.legUuid);
+      return 'UNAVAILABLE';
+    });
+  }
+
+  /**
+   * #1372 6d the outside number answered: the caller is joined to it for good. Unlike a bot's, the caller does not
+   * park when that leg ends: the call is over.
+   */
+  async joinTransfer(call: ManagedVoiceFlowCall, legUuid: string): Promise<boolean> {
+    const channel = this.channel(call);
+    if (!uuid.test(legUuid)) throw new Error('VOICE_FLOW_INVALID_TRANSFER');
+    return this.logged('join transfer', call, async () => {
+      await this.options.esl.request(`api uuid_setvar ${channel} park_after_bridge`);
+      await this.options.esl.request(`api uuid_setvar ${channel} uuid_bridge_park_on_cancel`);
+      await this.options.esl.request(`api uuid_setvar ${channel} hangup_after_bridge true`);
+      await this.stop(call);
+      const reply = (
+        await this.options.esl.request(`api uuid_bridge ${channel} ${legUuid}`)
+      ).trim();
+      return reply.startsWith('+OK');
+    });
+  }
+
+  /** #1372 6d whether the outside leg is joined to the caller; a leg that is gone is not */
+  async transferJoined(call: ManagedVoiceFlowCall, legUuid: string): Promise<boolean> {
+    const channel = this.channel(call);
+    if (!uuid.test(legUuid)) throw new Error('VOICE_FLOW_INVALID_TRANSFER');
+    return this.logged('check transfer', call, async () => {
+      const reply = (
+        await this.options.esl.request(`api uuid_getvar ${legUuid} bridge_uuid`)
+      ).trim();
+      if (reply === channel) return true;
+      // no such channel, or not joined; anything else (a lost connection) throws from the request
+      if (reply.startsWith('-ERR') || reply === '_undef_' || uuid.test(reply) || reply === '')
+        return false;
+      throw new Error('VOICE_FLOW_TRANSFER_UNKNOWN');
     });
   }
 

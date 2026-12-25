@@ -47,6 +47,9 @@ export const FLOW_LIMITS = Object.freeze({
   /** #1372 6c VOICEMAIL: seconds a caller may speak */
   voicemailSecMin: 5,
   voicemailSecMax: 180,
+  /** #1372 6d TRANSFER: seconds the outside number may ring before the step gives up */
+  transferRingSecMin: 10,
+  transferRingSecMax: 60,
   queueWaitSecMax: 3_600,
   /** BOT: seconds a participant has to answer one turn */
   botTurnSecMin: 3,
@@ -343,6 +346,20 @@ export type FlowStepNode = NodeBase &
         };
       }
     | {
+        /**
+         * #1372 6d VOICE: the call goes to an outside number (a branch, a partner) over the tenant's outside route,
+         * with the tenant's caller ID. The prompt plays, the caller hears ringing, and once the number answers the
+         * caller is joined to it and the flow ends (`TRANSFERRED`). `failed` when it is not answered within `ringSec`,
+         * is busy, or the tenant may not call it. The number is the Admin's, never one the caller entered
+         */
+        readonly type: 'TRANSFER';
+        readonly config: {
+          readonly audio?: LocalizedAudio;
+          readonly number: string;
+          readonly ringSec: number;
+        };
+      }
+    | {
         readonly type: 'END';
         readonly config: {
           readonly text?: LocalizedText;
@@ -389,6 +406,7 @@ export const FLOW_NODE_TYPES_BY_FAMILY: Readonly<Record<FlowFamily, readonly Flo
       'QUEUE',
       'CALLBACK',
       'VOICEMAIL',
+      'TRANSFER',
       'END',
     ],
   });
@@ -427,6 +445,9 @@ export function outputPorts(node: FlowNode): readonly string[] {
       return ['scheduled', 'failed'];
     case 'VOICEMAIL':
       return ['recorded', 'failed'];
+    case 'TRANSFER':
+      // answered: the caller is with the number and the flow is over
+      return ['failed'];
     case 'END':
       return [];
   }
@@ -471,5 +492,12 @@ export const FLOW_STEP_NODE_TYPES: readonly FlowStepNodeType[] = Object.freeze([
   'QUEUE',
   'CALLBACK',
   'VOICEMAIL',
+  'TRANSFER',
   'END',
 ]);
+
+/**
+ * #1372 6d a number a TRANSFER may call: Thai national or E.164, as an Agent's outside call (#1126,
+ * `OUTBOUND_EXTERNAL_NUMBER` of @d-contact/shared, which this package does not depend on)
+ */
+export const TRANSFER_NUMBER = /^(?:0[1-9][0-9]{7,8}|\+[1-9][0-9]{7,14})$/;

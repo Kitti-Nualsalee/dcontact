@@ -140,8 +140,8 @@ BEGIN
     -- #1331: bots, endpoints, their sessions, outbound requests and audit
     'flow_connections', 'automation_participants', 'automation_sessions', 'flow_outbound_requests',
     'automation_audit_events',
-    -- #1372: messages callers left in a voice flow
-    'voice_voicemails'
+    -- #1372: messages callers left in a voice flow, and calls a flow handed to an outside number
+    'voice_voicemails', 'voice_flow_transfers'
   ]
   LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
@@ -319,6 +319,7 @@ REVOKE DELETE ON ob_dialer_command_inbox FROM dcontact_app;
 REVOKE DELETE ON ob_callbacks FROM dcontact_app;
 -- #1372: a voicemail is kept, discarded or marked gone, never deleted as a row
 REVOKE DELETE ON voice_voicemails FROM dcontact_app;
+REVOKE DELETE ON voice_flow_transfers FROM dcontact_app;
 -- CG4.2 (#185): the blanket GRANT above gives back UPDATE/DELETE to tables that were never in
 -- this array/REVOKE set before, so REVOKE again here to match the grants the migration intended,
 -- otherwise cg_exception/cg_exception_approval, which should be append-only, become mutable/deletable

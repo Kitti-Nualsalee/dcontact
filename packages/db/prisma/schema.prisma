@@ -8929,3 +8929,26 @@ model VoiceVoicemail {
   @@index([tenantId, interactionId], map: "voice_voicemails_interaction_idx")
   @@map("voice_voicemails")
 }
+
+/// #1372 6d a call a voice flow hands to an outside number (TRANSFER step)
+model VoiceFlowTransfer {
+  id            String    @id @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  interactionId String    @map("interaction_id") @db.Uuid
+  /// the engine's token of the step
+  token         String
+  number        String
+  ringSec       Int       @map("ring_sec")
+  /// PROMPTING | DIALING | ANSWERED | JOINED | FAILED
+  state         String    @default("PROMPTING")
+  reason        String?
+  legUuid       String?   @unique @map("leg_uuid") @db.Uuid
+  dialedAt      DateTime? @map("dialed_at") @db.Timestamptz
+  answeredAt    DateTime? @map("answered_at") @db.Timestamptz
+  endedAt       DateTime? @map("ended_at") @db.Timestamptz
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([tenantId, id], map: "voice_flow_transfers_tenant_id_key")
+  @@index([tenantId, interactionId], map: "voice_flow_transfers_interaction_idx")
+  @@map("voice_flow_transfers")
+}

@@ -16,6 +16,7 @@ import {
   FLOW_FAMILIES,
   FLOW_LANGUAGES,
   FLOW_LIMITS,
+  TRANSFER_NUMBER,
   FLOW_NODE_TYPES_BY_FAMILY,
   FLOW_SCHEMA_VERSION,
   FLOW_STEP_NODE_TYPES,
@@ -919,6 +920,28 @@ function checkStepNode(scope: Scope, node: Record<string, unknown>, index: numbe
         at,
       );
       checkRange(scope, config, 'retries', 0, FLOW_LIMITS.apiRetriesMax, at);
+      break;
+    }
+    case 'TRANSFER': {
+      checkAudio(scope, config.audio, { nodeId, path: `${path}.audio` }, false);
+      if (typeof config.number !== 'string' || !TRANSFER_NUMBER.test(config.number))
+        scope.out.error(
+          'CONFIG_INVALID',
+          'number must be a Thai number starting with 0 or an international number starting with +',
+          { nodeId, path: `${path}.number` },
+        );
+      if (
+        !isPositiveInteger(
+          config.ringSec,
+          FLOW_LIMITS.transferRingSecMin,
+          FLOW_LIMITS.transferRingSecMax,
+        )
+      )
+        scope.out.error(
+          'CONFIG_INVALID',
+          `ringSec must be ${FLOW_LIMITS.transferRingSecMin}-${FLOW_LIMITS.transferRingSecMax}`,
+          { nodeId, path: `${path}.ringSec` },
+        );
       break;
     }
     case 'VOICEMAIL': {

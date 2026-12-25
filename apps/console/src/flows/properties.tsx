@@ -6,6 +6,7 @@
 import { useTranslation } from '@d-contact/i18n/react';
 import {
   FLOW_LIMITS,
+  TRANSFER_NUMBER,
   outputPorts,
   isOptionalPort,
   type ExpressionBranch,
@@ -509,6 +510,64 @@ function NodeSettings({
             options={queueOptions(config.queueId)}
           />
           <p className="flows-muted">{t('settings.voicemail.note')}</p>
+        </Group>
+      );
+    }
+    case 'TRANSFER': {
+      const config = node.config;
+      // spaces, dashes, dots and brackets the Admin types are left out; the rest must be a number an outside call may dial
+      const numberError =
+        config.number && !TRANSFER_NUMBER.test(config.number)
+          ? t('settings.transfer.numberInvalid')
+          : undefined;
+      return (
+        <Group title={t('settings.transfer.title')}>
+          <p className="flows-muted">{t('settings.transfer.help')}</p>
+          <TextField
+            label={t('settings.transfer.number')}
+            description={t('settings.transfer.numberHelp')}
+            value={config.number}
+            isRequired
+            isReadOnly={readOnly}
+            inputMode="tel"
+            maxLength={24}
+            isInvalid={numberError !== undefined}
+            errorMessage={numberError}
+            onChange={(value) =>
+              update({ ...node, config: { ...config, number: value.replace(/[\s().-]/g, '') } })
+            }
+          />
+          <AudioFields
+            title={t('settings.transfer.prompt')}
+            description={t('settings.transfer.promptHelp')}
+            value={config.audio}
+            optional
+            onChange={(audio) =>
+              update({
+                ...node,
+                config: {
+                  number: config.number,
+                  ringSec: config.ringSec,
+                  ...(audio ? { audio } : {}),
+                },
+              })
+            }
+          />
+          <NumberField
+            isRequired
+            label={t('settings.transfer.ringSec')}
+            description={t('settings.transfer.ringSecHelp', {
+              min: FLOW_LIMITS.transferRingSecMin,
+              max: FLOW_LIMITS.transferRingSecMax,
+            })}
+            value={config.ringSec}
+            min={FLOW_LIMITS.transferRingSecMin}
+            max={FLOW_LIMITS.transferRingSecMax}
+            onChange={(ringSec) =>
+              ringSec !== undefined && update({ ...node, config: { ...config, ringSec } })
+            }
+          />
+          <p className="flows-muted">{t('settings.transfer.note')}</p>
         </Group>
       );
     }

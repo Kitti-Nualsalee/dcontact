@@ -43,6 +43,8 @@ import {
   simCallbackEnd,
   simVoicemailWait,
   simVoicemailEnd,
+  simTransferWait,
+  simTransferEnd,
   simStart,
   simTimeout,
   simVariables,
@@ -115,6 +117,10 @@ function lineText(t: FlowT, line: SimLine, names: Names): string {
     case 'voicemail':
       return t(line.kept ? 'sim.voice.voicemailKept' : 'sim.voice.voicemailFailed', {
         queue: names.queue(line.queueId),
+      });
+    case 'transfer':
+      return t(line.connected ? 'sim.voice.transferConnected' : 'sim.voice.transferFailed', {
+        number: line.number,
       });
     case 'queueTaken':
       return t('sim.voice.queueTakenLine', { queue: names.queue(line.queueId) });
@@ -312,6 +318,9 @@ export function SimulatorPanel({
       return t(voice ? 'sim.voice.outcome.QUEUED' : 'sim.outcome.QUEUED', {
         queue: queueName(outcome.queueId),
       });
+    // #1372 6d voice only
+    if (outcome.kind === 'TRANSFERRED')
+      return t('sim.voice.outcome.TRANSFERRED', { number: outcome.number });
     const head = t(voice ? `sim.voice.outcome.${outcome.kind}` : `sim.outcome.${outcome.kind}`);
     return detail?.kind === 'failed' ? `${head} (${lineText(t, detail, names)})` : head;
   };
@@ -571,6 +580,7 @@ export function SimulatorPanel({
   const queueWait = simQueueWait(session);
   const callbackWait = simCallbackWait(session);
   const voicemailWait = simVoicemailWait(session);
+  const transferWait = simTransferWait(session);
   const lastPlay = [...session.lines].reverse().find((line) => line.kind === 'play');
   const listening = library.player.active?.id === SIM_PLAYER;
   const press = (next: SimSession) => {
@@ -749,6 +759,33 @@ export function SimulatorPanel({
                   onPress={() => update(simVoicemailEnd(session, false))}
                 >
                   {t('sim.voice.voicemailLose')}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+          {transferWait ? (
+            <div
+              className="flow-sim-ask"
+              role="group"
+              aria-labelledby="flow-sim-transfer"
+              data-sim-focus="queue"
+            >
+              <p id="flow-sim-transfer">
+                {t('sim.voice.transferAsk', {
+                  number: transferWait.number,
+                  seconds: transferWait.ringSec,
+                })}
+              </p>
+              <div className="flow-sim-buttons">
+                <Button size="sm" onPress={() => update(simTransferEnd(session, true))}>
+                  {t('sim.voice.transferAnswer')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => update(simTransferEnd(session, false))}
+                >
+                  {t('sim.voice.transferNoAnswer')}
                 </Button>
               </div>
             </div>

@@ -78,6 +78,16 @@ export type FlowWait =
     }
   /** #1372 6c VOICE: the host books the callback asked for and answers `callback.result` */
   | { readonly kind: 'CALLBACK'; readonly nodeId: string; readonly token: string }
+  /**
+   * #1372 6d VOICE: the host calls an outside number and answers `transfer.result`. `expiresAt` only guards a lost
+   * result (prompt, ringing and a margin)
+   */
+  | {
+      readonly kind: 'TRANSFER';
+      readonly nodeId: string;
+      readonly token: string;
+      readonly expiresAt: string;
+    }
   | {
       /**
        * #1372 6b the work waits in a queue and the flow stays SUSPENDED: the queue step's `overflow` exit takes it
@@ -117,6 +127,8 @@ export type FlowOutcome =
   | { readonly kind: 'QUEUED'; readonly nodeId: string; readonly queueId: string }
   /** the flow finished the work itself; reports count it as resolved by automation */
   | { readonly kind: 'ENDED'; readonly nodeId: string }
+  /** #1372 6d the caller was joined to an outside number; the call is no longer the flow's nor a queue's */
+  | { readonly kind: 'TRANSFERRED'; readonly nodeId: string; readonly number: string }
   | { readonly kind: 'ABANDONED'; readonly nodeId: string | null }
   /** the host must hand the work to the entry point's own queue */
   | { readonly kind: 'FAILED'; readonly nodeId: string | null; readonly reason: FlowFailureReason };
@@ -227,6 +239,13 @@ export type FlowEvent =
       readonly ok: boolean;
       readonly reason?: string;
     }
+  /** #1372 6d the outside number of `token` answered and the caller is with it (`ok`), or not */
+  | {
+      readonly type: 'transfer.result';
+      readonly token: string;
+      readonly ok: boolean;
+      readonly reason?: string;
+    }
   /** #1372 6c the callback of `token` was booked (`ok`), or could not be; `reason` is kept in the trace */
   | {
       readonly type: 'callback.result';
@@ -331,6 +350,17 @@ export type FlowEffect =
     }
   /** #1372 6c VOICE: book a callback on the caller's number for the team of the queue; answer `callback.result` */
   | { readonly type: 'callback'; readonly token: string; readonly queueId: string }
+  /**
+   * #1372 6d VOICE: play `clips` (may be empty), then call `number` for up to `ringSec` seconds and join the caller to
+   * it when it answers; answer `transfer.result`
+   */
+  | {
+      readonly type: 'transfer';
+      readonly token: string;
+      readonly clips: readonly string[];
+      readonly number: string;
+      readonly ringSec: number;
+    }
   /** VOICE: play the files in order and report `playback.result` with this token */
   | { readonly type: 'play'; readonly token: string; readonly clips: readonly string[] }
   /** VOICE: stop the prompt of `token`; its result is not needed */
@@ -1061,6 +1091,31 @@ class Execution {
       }
       case 'QUEUE':
         return this.enqueue(node);
+      case 'TRANSFER': {
+        const config = node.config as Extract<FlowStepNode, { type: 'TRANSFER' }>['config'];
+        const clips = localizeAudio(config.audio, this.run.language);
+        const promptSec = clips.reduce(
+          (sum, id) =>
+            sum + (this.env.promptDurationSec?.[id.toLowerCase()] ?? FLOW_LIMITS.playbackGuardSec),
+          0,
+        );
+        this.run.status = 'WAITING';
+        this.run.nodeId = nodeId;
+        this.run.wait = {
+          kind: 'TRANSFER',
+          nodeId,
+          token: this.token(),
+          expiresAt: this.in(promptSec + config.ringSec + FLOW_LIMITS.playbackMarginSec * 3),
+        };
+        this.effects.push({
+          type: 'transfer',
+          token: this.run.wait.token,
+          clips,
+          number: config.number,
+          ringSec: config.ringSec,
+        });
+        return undefined;
+      }
       case 'VOICEMAIL': {
         const config = node.config as Extract<FlowStepNode, { type: 'VOICEMAIL' }>['config'];
         const clips = localizeAudio(config.audio, this.run.language);
@@ -1341,6 +1396,13 @@ export function step(
       execution.callResult(null);
       return { run: execution.run, effects: execution.effects, ignored: false };
     }
+    if (wait.kind === 'TRANSFER') {
+      // the host never said whether the number answered
+      const node = compiled.nodes[wait.nodeId]!;
+      execution.trace({ nodeId: node.nodeId, type: node.type, note: 'transfer-lost' });
+      execution.continueFrom(node.nodeId, () => execution.take(node, 'failed'));
+      return { run: execution.run, effects: execution.effects, ignored: false };
+    }
     if (wait.kind === 'VOICEMAIL') {
       // the host never said what became of the message
       const node = compiled.nodes[wait.nodeId]!;
@@ -1412,6 +1474,28 @@ export function step(
     execution.continueFrom(node.nodeId, () =>
       execution.take(node, event.ok ? 'recorded' : 'failed'),
     );
+    return { run: execution.run, effects: execution.effects, ignored: false };
+  }
+
+  if (event.type === 'transfer.result') {
+    if (wait?.kind !== 'TRANSFER' || wait.token !== event.token) return ignored(run);
+    const execution = new Execution(compiled, run, env);
+    execution.run.seq += 1;
+    const node = compiled.nodes[wait.nodeId]!;
+    if (event.ok) {
+      const config = node.config as Extract<FlowStepNode, { type: 'TRANSFER' }>['config'];
+      execution.trace({ nodeId: node.nodeId, type: node.type, note: 'transferred' });
+      execution.run.wait = null;
+      execution.finish('HANDED_OFF', {
+        kind: 'TRANSFERRED',
+        nodeId: node.nodeId,
+        number: config.number,
+      });
+      return { run: execution.run, effects: execution.effects, ignored: false };
+    }
+    const reason = `:${String(event.reason ?? 'FAILED').slice(0, 40)}`;
+    execution.trace({ nodeId: node.nodeId, type: node.type, note: `transfer-failed${reason}` });
+    execution.continueFrom(node.nodeId, () => execution.take(node, 'failed'));
     return { run: execution.run, effects: execution.effects, ignored: false };
   }
 

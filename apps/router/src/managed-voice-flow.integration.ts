@@ -24,7 +24,9 @@ type Line =
   | { do: 'play'; token: string; clips: readonly string[]; tone?: boolean }
   | { do: 'wait'; clips: readonly string[] }
   | { do: 'record'; voicemailId: string; maxSec: number }
-  | { do: 'stopRecord'; voicemailId: string };
+  | { do: 'stopRecord'; voicemailId: string }
+  | { do: 'dial'; legUuid: string; number: string; ringSec: number }
+  | { do: 'join' | 'hangupLeg' | 'checkJoin'; legUuid: string };
 
 const clipsOf = (item: Line | undefined) => (item && 'clips' in item ? item.clips : undefined);
 
@@ -42,6 +44,7 @@ function flowDocument(
   overflow: 'bye' | 'menu' | false = false,
   callback = false,
   voicemail = false,
+  transfer = false,
 ) {
   const edge = (nodeId: string, portId: string, target: string) => ({
     edgeId: `${nodeId}_${portId}`,
@@ -125,6 +128,24 @@ function flowDocument(
     ],
     settings: { fallbackNodeId: 'queue' },
   };
+  if (transfer)
+    // #1372 6d the call goes to an outside number first: not connected = the menu as before
+    return {
+      ...document,
+      nodes: [
+        {
+          nodeId: 'out',
+          type: 'TRANSFER',
+          config: { audio: { th: [clips.ask] }, number: '021000012', ringSec: 20 },
+        },
+        ...document.nodes,
+      ],
+      edges: [
+        edge('start', 'next', 'out'),
+        edge('out', 'failed', 'greet'),
+        ...document.edges.filter((item) => item.source.nodeId !== 'start'),
+      ],
+    };
   if (voicemail)
     // #1372 6c the caller leaves a message first: kept = goodbye, not kept = the menu as before
     return {
@@ -197,6 +218,7 @@ async function fixture(
     overflow?: 'bye' | 'menu';
     callback?: boolean;
     voicemail?: boolean;
+    transfer?: boolean;
   } = {},
 ) {
   const owner = new PrismaClient();
@@ -287,6 +309,7 @@ async function fixture(
     options.overflow,
     options.callback,
     options.voicemail,
+    options.transfer,
   );
   const compiled = compileFlow(document);
   assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics));
@@ -322,6 +345,12 @@ async function fixture(
   const line: Line[] = [];
   const missing = new Set<string>();
   const broken = { wait: false };
+  /** #1372 6d what the outside route says to a dial, whether a join holds (or its answer is lost), and the check */
+  const outside = {
+    dial: 'DIALING' as 'DIALING' | 'UNAVAILABLE',
+    join: true as boolean | 'lost',
+    joined: true,
+  };
   let present = true;
   const flowPort: ManagedVoiceFlowPort = {
     answer: async () => {
@@ -347,6 +376,20 @@ async function fixture(
       return present ? 'RECORDING' : 'GONE';
     },
     stopVoicemail: async (_call, voicemailId) => void line.push({ do: 'stopRecord', voicemailId }),
+    dialTransfer: async (_call, { legUuid, number, ringSec }) => {
+      line.push({ do: 'dial', legUuid, number, ringSec });
+      return present ? outside.dial : 'GONE';
+    },
+    joinTransfer: async (_call, legUuid) => {
+      line.push({ do: 'join', legUuid });
+      if (outside.join === 'lost') throw new Error('ESL reply lost');
+      return outside.join;
+    },
+    transferJoined: async (_call, legUuid) => {
+      line.push({ do: 'checkJoin', legUuid });
+      return outside.joined;
+    },
+    hangupBot: async (_call, legUuid) => void line.push({ do: 'hangupLeg', legUuid }),
   };
   const commands: ManagedVoiceDirectCommand[] = [];
   const directPort: ManagedVoiceDirectPort = {
@@ -393,6 +436,7 @@ async function fixture(
     line,
     missing,
     broken,
+    outside,
     commands,
     runtime,
     runtimeWith,
@@ -412,6 +456,16 @@ async function fixture(
       runtime.handle({ ...call, type: 'call.created', destination: '2000', caller }),
     press: (digit: string) =>
       runtime.handleFlowEvent({ ...call, type: 'digit', inputId: `${++sequence}`, digit }),
+    /** #1372 6d the outside leg dialled last answered or ended */
+    leg: (legState: 'answered' | 'ended') => {
+      const dialed = line.filter((item) => item.do === 'dial').at(-1) as { legUuid: string };
+      return runtime.handleFlowEvent({
+        ...call,
+        type: 'bot.leg',
+        legUuid: dialed.legUuid,
+        state: legState,
+      });
+    },
     /** the sound that plays now ended */
     ended: async () => {
       const last = line.filter((item) => item.do === 'play' || item.do === 'wait').at(-1)!;
@@ -1397,4 +1451,158 @@ test('#1372 6c the message ends at its time limit and is kept', async (t) => {
   assert.equal(kept?.durationSec, 30);
   assert.ok(f.line.some((item) => item.do === 'stopRecord'));
   assert.deepEqual(await vmPorts(f), ['voicemail-kept', 'recorded']);
+});
+
+const transferPorts = async (f: Awaited<ReturnType<typeof fixture>>) =>
+  (
+    (await f.state()).run?.state as { trace: { nodeId: string; port?: string; note?: string }[] }
+  ).trace
+    .filter((entry) => entry.nodeId === 'out')
+    .map((entry) => entry.port ?? entry.note);
+
+const transferOf = async (f: Awaited<ReturnType<typeof fixture>>) => {
+  const [row] = await f.owner.voiceFlowTransfer.findMany({ where: { tenantId: f.tenantId } });
+  return row;
+};
+
+test('#1372 6d the prompt, then the number rings; once it answers the caller is joined and the flow is over', async (t) => {
+  const f = await fixture(t, { transfer: true });
+  await f.created();
+  const prompt = f.line.find((item) => item.do === 'play') as { token: string };
+  assert.match(prompt.token, /\.xfer$/);
+  assert.equal((await transferOf(f))?.state, 'PROMPTING');
+  await f.ended();
+  const dial = f.line.find((item) => item.do === 'dial') as { legUuid: string };
+  assert.deepEqual(f.line.slice(-2), [
+    { do: 'dial', legUuid: dial.legUuid, number: '021000012', ringSec: 20 },
+    { do: 'wait', clips: [] },
+  ]);
+  // a key while it rings does nothing
+  const lines = f.line.length;
+  await f.press('1');
+  assert.equal(f.line.length, lines);
+  await f.leg('answered');
+  assert.ok(f.line.some((item) => item.do === 'join' && item.legUuid === dial.legUuid));
+  const now = await f.state();
+  assert.equal((await transferOf(f))?.state, 'JOINED');
+  assert.equal(now.run?.outcome, 'TRANSFERRED');
+  assert.equal(now.interaction.state, 'COMPLETED');
+  assert.equal(now.managed.reason, 'TRANSFERRED_OUT');
+  const flow = (now.interaction.metadata as { flow: Record<string, string> }).flow;
+  assert.equal(flow.resolvedBy, 'TRANSFER_OUT');
+  assert.equal(flow.transferredTo, '021000012');
+  await f.runtime.flushCommands(f.tenantId, NODE);
+  assert.deepEqual(f.commands, [], 'the joined call is not hung up');
+  // its end later changes nothing
+  await f.leg('ended');
+  await f.runtime.handle({ ...f.call, type: 'call.hangup', hangupInitiator: 'caller' });
+  assert.equal((await f.state()).interaction.state, 'COMPLETED');
+  assert.equal((await f.state()).managed.reason, 'TRANSFERRED_OUT');
+});
+
+test('#1372 6d a number that does not answer, cannot be called or cannot be joined goes on by failed', async (t) => {
+  // ended while ringing (busy, declined)
+  const busy = await fixture(t, { transfer: true });
+  await busy.created();
+  await busy.ended();
+  await busy.leg('ended');
+  assert.deepEqual(await transferPorts(busy), ['transfer-failed:NOT_CONNECTED', 'failed']);
+  assert.equal((await transferOf(busy))?.state, 'FAILED');
+  assert.deepEqual(clipsOf(busy.line.at(-1)), [busy.clips.greeting!.toLowerCase()]);
+
+  // the tenant may not call it: the leg never existed
+  const refused = await fixture(t, { transfer: true });
+  refused.outside.dial = 'UNAVAILABLE';
+  await refused.created();
+  await refused.ended();
+  assert.deepEqual(await transferPorts(refused), ['transfer-failed:NOT_PLACED', 'failed']);
+
+  // rings past its time: the leg is hung up
+  const silent = await fixture(t, { transfer: true });
+  await silent.created();
+  await silent.ended();
+  await silent.owner
+    .$executeRaw`UPDATE voice_flow_transfers SET dialed_at=dialed_at-interval '1 minute' WHERE tenant_id=${silent.tenantId}::uuid`;
+  await silent.owner
+    .$executeRaw`UPDATE flow_runs SET wake_at=now()-interval '1 second' WHERE tenant_id=${silent.tenantId}::uuid`;
+  await silent.runtime.tick(silent.tenantId, NODE);
+  assert.deepEqual(await transferPorts(silent), ['transfer-failed:NOT_ANSWERED', 'failed']);
+  assert.ok(silent.line.some((item) => item.do === 'hangupLeg'));
+
+  // answered but the join does not hold: the leg goes and its end fails the step
+  const lost = await fixture(t, { transfer: true });
+  lost.outside.join = false;
+  await lost.created();
+  await lost.ended();
+  await lost.leg('answered');
+  assert.ok(lost.line.some((item) => item.do === 'hangupLeg'));
+  assert.equal((await transferOf(lost))?.state, 'ANSWERED');
+  await lost.leg('ended');
+  assert.deepEqual(await transferPorts(lost), ['transfer-failed:NOT_CONNECTED', 'failed']);
+  assert.equal((await lost.state()).interaction.state, 'QUEUED', "the caller is still the flow's");
+});
+
+test('#1372 6d a caller who hangs up while the number rings abandons the flow; a late answer is not joined', async (t) => {
+  const f = await fixture(t, { transfer: true });
+  await f.created();
+  await f.ended();
+  await f.runtime.handle({ ...f.call, type: 'call.hangup', hangupInitiator: 'caller' });
+  const transfer = await transferOf(f);
+  assert.equal(transfer?.state, 'FAILED');
+  assert.equal(transfer?.reason, 'CALL_ENDED');
+  assert.equal((await f.state()).run?.outcome, 'ABANDONED');
+  await f.leg('answered');
+  assert.ok(!f.line.some((item) => item.do === 'join'));
+  assert.ok(
+    f.line.some((item) => item.do === 'hangupLeg'),
+    'the late leg is hung up',
+  );
+});
+
+test('#1372 6d a join whose answer was lost is asked about before anything is hung up', async (t) => {
+  const due = async (f: Awaited<ReturnType<typeof fixture>>) => {
+    await f.owner
+      .$executeRaw`UPDATE voice_flow_transfers SET answered_at=answered_at-interval '11 seconds' WHERE tenant_id=${f.tenantId}::uuid`;
+    await f.owner
+      .$executeRaw`UPDATE flow_runs SET wake_at=now()-interval '1 second' WHERE tenant_id=${f.tenantId}::uuid`;
+    await f.runtime.tick(f.tenantId, NODE);
+  };
+  // the caller is with the number after all: the flow is over and the call is not cut
+  const held = await fixture(t, { transfer: true });
+  held.outside.join = 'lost';
+  await held.created();
+  await held.ended();
+  await held.leg('answered');
+  assert.ok(!held.line.some((item) => item.do === 'hangupLeg'));
+  assert.equal((await transferOf(held))?.state, 'ANSWERED');
+  await due(held);
+  assert.ok(held.line.some((item) => item.do === 'checkJoin'));
+  assert.ok(!held.line.some((item) => item.do === 'hangupLeg'), 'a joined call is not cut');
+  assert.equal((await transferOf(held))?.state, 'JOINED');
+  assert.equal((await held.state()).run?.outcome, 'TRANSFERRED');
+
+  // not joined: the leg is hung up and the step fails
+  const loose = await fixture(t, { transfer: true });
+  loose.outside.join = 'lost';
+  loose.outside.joined = false;
+  await loose.created();
+  await loose.ended();
+  await loose.leg('answered');
+  await due(loose);
+  assert.ok(loose.line.some((item) => item.do === 'hangupLeg'));
+  assert.deepEqual(await transferPorts(loose), ['transfer-failed:JOIN_LOST', 'failed']);
+});
+
+test('#1372 6d a flow dropped while the number rings hangs that leg up; the caller goes to the queue', async (t) => {
+  const f = await fixture(t, { transfer: true });
+  await f.created();
+  await f.ended();
+  const dial = f.line.find((item) => item.do === 'dial') as { legUuid: string };
+  f.breakFlow();
+  await f.leg('ended');
+  const transfer = await transferOf(f);
+  assert.equal(transfer?.state, 'FAILED');
+  assert.equal(transfer?.reason, 'RUN_DROPPED');
+  assert.ok(f.line.some((item) => item.do === 'hangupLeg' && item.legUuid === dial.legUuid));
+  assert.equal((await f.state()).interaction.queueId, f.entryQueueId);
 });

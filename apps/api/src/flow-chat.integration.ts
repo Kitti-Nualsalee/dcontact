@@ -481,7 +481,13 @@ test('run results: the summary counts outcomes and exits per step; only an Admin
   assert.equal(summary.days, 7);
   assert.equal(summary.total, 2);
   assert.equal(summary.inProgress, 0);
-  assert.deepEqual(summary.outcomes, { QUEUED: 1, ENDED: 0, ABANDONED: 1, FAILED: 0 });
+  assert.deepEqual(summary.outcomes, {
+    QUEUED: 1,
+    ENDED: 0,
+    TRANSFERRED: 0,
+    ABANDONED: 1,
+    FAILED: 0,
+  });
   const ask = summary.steps.find((s) => s.nodeId === 'ask');
   assert.equal(ask?.runs, 2);
   assert.equal(ask?.ports.billing, 1);
