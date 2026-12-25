@@ -21,6 +21,7 @@ import {
   createFakePromptApi,
 } from './e2e-prompts-api.js';
 import { createFakeAutomationApi } from './e2e-automation-api.js';
+import { createFakeDataTableApi } from './e2e-data-tables-api.js';
 import { sampleRuns, summarizeRuns } from './e2e-flows-runs.js';
 
 const QUEUE_GENERAL = '11111111-1111-4111-8111-111111111111';
@@ -215,6 +216,7 @@ interface StoredFlow {
 export function createFakeFlowApi(options: { canEdit?: boolean } = {}): FlowApi {
   const canEdit = options.canEdit ?? true;
   const automation = createFakeAutomationApi(canEdit);
+  const dataTables = createFakeDataTableApi(canEdit);
   let clock = Date.parse('2026-12-13T09:00:00Z');
   const now = () => new Date((clock += 60_000)).toISOString();
   let ids = 100;
@@ -397,6 +399,9 @@ export function createFakeFlowApi(options: { canEdit?: boolean } = {}): FlowApi 
             name,
             enabled,
           })),
+        dataTables: dataTables
+          .snapshot()
+          .map(({ id: tableId, name, columns }) => ({ id: tableId, name, columns })),
       })),
     create: (body) =>
       delay(() => {
@@ -566,6 +571,7 @@ export function createFakeFlowApi(options: { canEdit?: boolean } = {}): FlowApi 
       }),
     prompts: createFakePromptApi(canEdit),
     automation,
+    dataTables,
     businessHours: () => delay(() => ({ canEdit, schedules })),
     saveBusinessHours: (scheduleId, body) =>
       delay(() => {
@@ -614,6 +620,12 @@ export function installFlowsHarnessNavigation() {
       id: 'prompts',
       labelKey: 'navigation.pages.flows.prompts',
       path: '/?view=flows&section=prompts',
+    },
+    // #1372 6f tables a LOOKUP step reads
+    {
+      id: 'data-tables',
+      labelKey: 'navigation.pages.flows.dataTables',
+      path: '/?view=flows&section=data-tables',
     },
     {
       id: 'automation',

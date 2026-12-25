@@ -18,6 +18,7 @@ import {
   type FlowDocumentV1,
   type FlowEffect,
   type FlowCustomer,
+  type FlowDataTable,
   type FlowEnvironment,
   type FlowTraceEntry,
   type FlowEvent,
@@ -60,6 +61,8 @@ export interface SimSettings {
   participants?: Readonly<Record<string, SimParticipant>>;
   /** #1331 keyed by lowercase id: a call to an endpoint that is off or gone fails at once */
   connections?: Readonly<Record<string, { enabled: boolean }>>;
+  /** #1372 6f keyed by lowercase id: the tables LOOKUP steps read, as saved now; a table left out fails the step */
+  dataTables?: Readonly<Record<string, FlowDataTable>>;
 }
 
 export type SimLine =
@@ -199,6 +202,7 @@ function environment(
     queueStatus,
     ...(promptDurationSec ? { promptDurationSec } : {}),
     customer: session.settings.customer ?? null,
+    ...(session.settings.dataTables ? { dataTables: session.settings.dataTables } : {}),
   };
 }
 

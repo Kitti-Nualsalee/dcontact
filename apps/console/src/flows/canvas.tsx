@@ -85,6 +85,8 @@ export const FlowCanvas = forwardRef<
     } | null;
     /** #1372 6e the name of a published subflow, for the summary of a SUBFLOW step */
     subflowName?: (id: string) => string;
+    /** #1372 6f the name of a data table, for the summary of a LOOKUP step */
+    tableName?: (id: string) => string;
   }
 >(function FlowCanvas(
   {
@@ -97,6 +99,7 @@ export const FlowCanvas = forwardRef<
     onAddAfter,
     trail,
     subflowName,
+    tableName,
   },
   ref,
 ) {
@@ -516,7 +519,14 @@ export const FlowCanvas = forwardRef<
               const count = problems.get(nodeId) ?? 0;
               const name = nodeName(t, node);
               const type = nodeTypeLabel(t, node);
-              const summary = nodeSummary(t, node, i18n.language, promptName, subflowName);
+              const summary = nodeSummary(
+                t,
+                node,
+                i18n.language,
+                promptName,
+                subflowName,
+                tableName,
+              );
               return (
                 <button
                   key={nodeId}
@@ -637,6 +647,8 @@ export function NodeIcon({ kind }: { kind: string }) {
     BOT: 'M3 5h10v8H3zM8 2v3M6 8.5v1M10 8.5v1',
     API: 'M5 4L1 8l4 4M11 4l4 4-4 4M9 3L7 13',
     IDENTIFY: 'M8 2a3 3 0 1 1 0 6a3 3 0 0 1 0-6zM2.5 14c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5',
+    // a grid with a magnifier: a row found in a table
+    LOOKUP: 'M2 3h9v8H2zM2 7h9M6 3v8M11.5 10.5a2 2 0 1 1 0 .01M13 12l2 2',
     // a cassette: two reels on a tape
     VOICEMAIL:
       'M4.5 6a2.5 2.5 0 1 1 0 5a2.5 2.5 0 0 1 0-5zM11.5 6a2.5 2.5 0 1 1 0 5a2.5 2.5 0 0 1 0-5zM4.5 11h7',

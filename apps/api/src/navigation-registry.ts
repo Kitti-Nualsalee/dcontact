@@ -654,6 +654,12 @@ export const FLOWS_APP: NavigationAppDefinition = Object.freeze({
       labelKey: 'navigation.pages.flows.prompts',
       path: '/?view=flows&section=prompts',
     },
+    // #1372 6f tables a LOOKUP step reads
+    {
+      id: 'data-tables',
+      labelKey: 'navigation.pages.flows.dataTables',
+      path: '/?view=flows&section=data-tables',
+    },
     // #1331 bots and endpoints flows reach outside through
     {
       id: 'automation',

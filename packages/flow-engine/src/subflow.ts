@@ -207,7 +207,9 @@ function mergedReferences(root: CompiledFlowV1): CompiledFlowV1['references'] {
     for (const flow of linkedFlows(root)) for (const id of pick(flow) ?? []) all.add(id);
     return [...all].sort();
   };
-  const optional = (key: 'promptAssetIds' | 'participantIds' | 'connectionIds' | 'subflowIds') => {
+  const optional = (
+    key: 'promptAssetIds' | 'participantIds' | 'connectionIds' | 'subflowIds' | 'dataTableIds',
+  ) => {
     const ids = union((flow) => flow.references[key]);
     return ids.length || root.references[key] ? { [key]: ids } : {};
   };
@@ -219,6 +221,8 @@ function mergedReferences(root: CompiledFlowV1): CompiledFlowV1['references'] {
     ...optional('participantIds'),
     ...optional('connectionIds'),
     ...optional('subflowIds'),
+    // #1372 6f a subflow's lookups read tables too
+    ...optional('dataTableIds'),
     ...(identifies ? { identifiesCustomer: true as const } : {}),
   };
 }

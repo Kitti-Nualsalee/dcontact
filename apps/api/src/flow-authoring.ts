@@ -21,6 +21,8 @@ import {
   validateBusinessHours,
   type CompiledFlowV1,
   type CompiledSubflowContract,
+  type DataTableColumn,
+  type FlowStepNode,
   type SubflowLoader,
   type FlowDiagnostic,
   type FlowDocumentV1,
@@ -485,6 +487,46 @@ export async function diagnose(
         path: `references.businessHours.${id}`,
       });
   }
+  // #1372 6f every table looked up must exist, with the columns read in the types of their variables
+  const dataTableIds = result.compiled.references.dataTableIds ?? [];
+  if (dataTableIds.length) {
+    // publishing holds the tables, so none is deleted or loses a column before this commits (FlowDataTables)
+    const found = await tx.$queryRaw<{ id: string; columns: DataTableColumn[] }[]>(Prisma.sql`
+      SELECT id, columns FROM flow_data_tables
+      WHERE tenant_id = ${tenantId}::uuid AND id = ANY(${[...dataTableIds]}::uuid[])
+      ${lockReferences ? Prisma.sql`FOR SHARE` : Prisma.empty}`);
+    for (const id of dataTableIds)
+      if (!found.some((table) => table.id === id))
+        diagnostics.push({
+          code: 'CONFIG_INVALID',
+          severity: 'error',
+          message: `data table ${id} does not exist`,
+          path: `references.dataTables.${id}`,
+        });
+    for (const node of Object.values(result.compiled.nodes)) {
+      if (node.type !== 'LOOKUP') continue;
+      const config = node.config as Extract<FlowStepNode, { type: 'LOOKUP' }>['config'];
+      const table = found.find((row) => row.id === config.tableId.toLowerCase());
+      if (!table) continue;
+      const index = (document as FlowDocumentV1).nodes.findIndex(
+        (candidate) => candidate.nodeId === node.nodeId,
+      );
+      (config.assign ?? []).forEach(({ column, var: target }, i) => {
+        const kept = table.columns.find((candidate) => candidate.key === column);
+        const type = result.compiled.variables[target]?.type;
+        if (!kept || kept.type !== type)
+          diagnostics.push({
+            code: kept ? 'VARIABLE_TYPE_MISMATCH' : 'CONFIG_INVALID',
+            severity: 'error',
+            nodeId: node.nodeId,
+            message: kept
+              ? `column ${column} holds ${kept.type} values but ${target} is ${type}`
+              : `data table ${table.id} has no column ${column}`,
+            path: `nodes[${index}].config.assign[${i}]`,
+          });
+      });
+    }
+  }
   // #1372 6e every subflow called must be published, callable and fit the call
   if (result.compiled.references.subflowIds?.length) {
     const linked = await linkSubflows(
@@ -594,7 +636,7 @@ export class FlowAuthoring {
   async options(actor: FlowActor) {
     return this.tenant(actor.tenantId, async (tx) => {
       await roleOf(tx, actor);
-      const [queues, voiceQueues, schedules, bound, participants, connections, subflows] =
+      const [queues, voiceQueues, schedules, bound, participants, connections, subflows, tables] =
         await Promise.all([
           tx.queue.findMany({
             where: { tenantId: actor.tenantId, isActive: true },
@@ -640,6 +682,10 @@ export class FlowAuthoring {
           JOIN flow_versions v ON v.tenant_id = f.tenant_id AND v.id = f.published_version_id
           WHERE f.tenant_id = ${actor.tenantId}::uuid AND f.kind = 'SUBFLOW'
           ORDER BY f.name, f.id`),
+          // #1372 6f what a LOOKUP step may read, with its columns
+          tx.$queryRaw<{ id: string; name: string; columns: DataTableColumn[] }[]>(Prisma.sql`
+          SELECT id, name, columns FROM flow_data_tables
+          WHERE tenant_id = ${actor.tenantId}::uuid ORDER BY name, id`),
         ]);
       return {
         queues: queues.map((queue) => ({ ...queue, voice: voiceQueues.includes(queue.id) })),
@@ -664,6 +710,7 @@ export class FlowAuthoring {
           ...subflow,
           contract: subflow.contract ?? { inputs: [], outputs: [] },
         })),
+        dataTables: tables,
       };
     });
   }

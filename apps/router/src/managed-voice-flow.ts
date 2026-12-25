@@ -57,7 +57,7 @@ import {
   voicemailDuration,
   type VoicemailRow,
 } from './flow-voicemail.js';
-import { loadFlowBusinessHours } from './flow-environment.js';
+import { loadDataTables, loadFlowBusinessHours } from './flow-environment.js';
 import {
   VOICE_BOT_POLL_MS,
   closeVoiceBotSessions,
@@ -765,8 +765,11 @@ export class ManagedVoiceFlow {
       const queueId = String(config.queueId).toLowerCase();
       queueStatus[queueId] ??= await this.queueStatus(tx, tenantId, queueId, now);
     }
+    // #1372 6f the tables the flow and its subflows look up
+    const dataTables = await loadDataTables(tx, tenantId, compiled.references.dataTableIds);
     return {
       now,
+      ...(dataTables ? { dataTables } : {}),
       businessHours: await loadFlowBusinessHours(
         tx,
         tenantId,

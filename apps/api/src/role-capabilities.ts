@@ -334,11 +334,13 @@ export const CAPABILITY_AREAS: readonly CapabilityArea[] = [
         'FlowsController:read',
         'VoicePromptsController:read',
         'FlowAutomationController:read',
+        'FlowDataTablesController:read',
       ],
       manage: [
         'FlowsController:write',
         'VoicePromptsController:write',
         'FlowAutomationController:write',
+        'FlowDataTablesController:write',
       ],
     },
   },

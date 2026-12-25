@@ -134,7 +134,8 @@
     "wfmSchedule": "Shift schedule",
     "inboundBlock": "Blocked caller rule",
     "automationEndpoint": "Bot and API endpoint",
-    "automationBot": "Bot"
+    "automationBot": "Bot",
+    "dataTable": "Data table"
   },
   "fields": {
     "other": "Other settings changed",
@@ -227,7 +228,9 @@
     "redact": "Data masked before sending",
     "monthlySessionLimit": "Conversations per month",
     "urlTemplate": "CRM URL template",
-    "openOn": "When D-Phone opens the CRM"
+    "openOn": "When D-Phone opens the CRM",
+    "columns": "Columns",
+    "rowCount": "Number of rows"
   },
   "moreFailed": "Older changes could not be loaded. Press again to retry.",
   "shownLatest_one": "Showing the latest change",

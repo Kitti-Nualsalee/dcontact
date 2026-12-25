@@ -32,6 +32,7 @@ import { FlowEditor, type LeaveGuard } from './editor.js';
 import { ENTRY_CHIP, errorText, formatTime } from './labels.js';
 import { PromptsPage } from './prompts-page.js';
 import { AutomationPage } from './automation-page.js';
+import { DataTablesPage } from './data-tables-page.js';
 import { ImportFlowDialog } from './transfer-dialogs.js';
 import './flows.css';
 
@@ -39,18 +40,24 @@ type ShellProps = Omit<
   ConsoleShellProps,
   'appId' | 'pageId' | 'onPageSelect' | 'children' | 'hideSubNav'
 >;
-const SECTIONS = ['flows', 'entries', 'prompts', 'automation'] as const;
+const SECTIONS = ['flows', 'entries', 'prompts', 'data-tables', 'automation'] as const;
 export type FlowsSection = (typeof SECTIONS)[number];
 
 interface FlowsLocation {
   section: FlowsSection;
   flowId: string | null;
+  /** #1372 6f the data table open in its editor; `new` for one not saved yet */
+  tableId?: string | null;
 }
 
 function readLocation(): FlowsLocation {
   const params = new URL(window.location.href).searchParams;
   const section = SECTIONS.find((known) => known === params.get('section')) ?? 'flows';
-  return { section, flowId: section === 'flows' ? params.get('flow') : null };
+  return {
+    section,
+    flowId: section === 'flows' ? params.get('flow') : null,
+    tableId: section === 'data-tables' ? params.get('table') : null,
+  };
 }
 
 /** the business hours page (#1214), keeping the tenant and other query values */
@@ -74,6 +81,8 @@ export function flowsHref(location: FlowsLocation): string {
   else url.searchParams.set('section', location.section);
   if (location.flowId) url.searchParams.set('flow', location.flowId);
   else url.searchParams.delete('flow');
+  if (location.tableId) url.searchParams.set('table', location.tableId);
+  else url.searchParams.delete('table');
   return `${url.pathname}${url.search}`;
 }
 
@@ -130,7 +139,7 @@ export function FlowsPage({ shell, api }: { shell: ShellProps; api: FlowApi }) {
           leaveGuard={leaveGuard}
         />
       ) : (
-        <FlowsSectionContent location={location} api={api} go={go} />
+        <FlowsSectionContent location={location} api={api} go={go} leaveGuard={leaveGuard} />
       )}
     </ConsoleShell>
   );
@@ -140,11 +149,16 @@ function FlowsSectionContent({
   location,
   api,
   go,
+  leaveGuard,
 }: {
   location: FlowsLocation;
   api: FlowApi;
   go: (next: FlowsLocation) => void;
+  leaveGuard: LeaveGuard;
 }) {
+  // a page with unsaved changes asks before anything here takes the user away
+  const guarded = (next: FlowsLocation) =>
+    leaveGuard.current ? leaveGuard.current(() => go(next)) : go(next);
   const inShell = useShellPageNav();
   const { t } = useTranslation('flows');
   return (
@@ -158,10 +172,16 @@ function FlowsSectionContent({
               aria-current={location.section === section ? 'page' : undefined}
               onClick={(event) => {
                 event.preventDefault();
-                go({ section, flowId: null });
+                guarded({ section, flowId: null });
               }}
             >
-              {t(section === 'flows' ? 'list.title' : `${section}.title`)}
+              {t(
+                section === 'flows'
+                  ? 'list.title'
+                  : section === 'data-tables'
+                    ? 'dataTables.title'
+                    : `${section}.title`,
+              )}
             </a>
           ))}
         </nav>
@@ -170,6 +190,16 @@ function FlowsSectionContent({
         <EntriesPage api={api} onOpenFlow={(flowId) => go({ section: 'flows', flowId })} />
       ) : location.section === 'automation' ? (
         <AutomationPage api={api.automation} />
+      ) : location.section === 'data-tables' ? (
+        <DataTablesPage
+          api={api.dataTables}
+          tableId={location.tableId ?? null}
+          leaveGuard={leaveGuard}
+          onOpenTable={(tableId) => guarded({ section: 'data-tables', flowId: null, tableId })}
+          flowHref={(flowId) => flowsHref({ section: 'flows', flowId })}
+          tableHref={(tableId) => flowsHref({ section: 'data-tables', flowId: null, tableId })}
+          onOpenFlow={(flowId) => guarded({ section: 'flows', flowId })}
+        />
       ) : location.section === 'prompts' ? (
         <PromptsPage
           api={api.prompts}

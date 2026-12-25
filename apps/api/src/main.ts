@@ -1,3 +1,4 @@
+import { json } from 'body-parser';
 import { INTERNAL_CHAT_MEDIA } from './internal-chat-files.js';
 import { configuredInternalChatMedia } from './internal-chat-media.js';
 import { startInternalChatRetention } from './internal-chat-retention.js';
@@ -167,6 +168,8 @@ import { FlowAuthoring } from './flow-authoring.js';
 import { createChatFlowHost } from './flow-chat-wiring.js';
 import { FlowAutomation } from './flow-automation.js';
 import { FLOW_AUTOMATION, FlowAutomationController } from './flow-automation-api.js';
+import { FLOW_DATA_TABLES, FlowDataTablesController } from './flow-data-tables-api.js';
+import { FlowDataTables } from './flow-data-tables.js';
 import { FlowOutboundWorker } from './flow-outbound-worker.js';
 import { FlowCallbacks, flowReplyUrl, parseCallbackBaseUrl } from './flow-callbacks.js';
 import { deliverFlowAnswerTo } from './flow-voice-answers.js';
@@ -1091,6 +1094,7 @@ class WorkspaceSessionController {
           VoicePromptsController,
           FlowAutomationController,
           FlowCallbacksController,
+          FlowDataTablesController,
         ]
       : []),
     ...(wfmSchedulingEnabled ? [WfmController] : []),
@@ -1227,6 +1231,7 @@ class WorkspaceSessionController {
     ...(flowsEnabled
       ? [
           { provide: VOICE_PROMPTS, useValue: new VoicePrompts(prisma, configuredPromptStorage()) },
+          { provide: FLOW_DATA_TABLES, useValue: new FlowDataTables(prisma) },
           {
             provide: FLOW_AUTOMATION,
             useValue: new FlowAutomation(prisma, flowAutomationBox, {
@@ -1301,6 +1306,8 @@ class AppModule {}
 async function bootstrap(): Promise<void> {
   // rawBody: the LINE signature is computed over the bytes actually received; re-serializing then verifying fails (#359 §B)
   const app = await NestFactory.create(AppModule, { rawBody: true });
+  // #1372 6f a data table is saved whole (FLOW_LIMITS.dataTableBytes); this runs before the default 100 kB parser
+  app.use('/api/v1/flow-data-tables', json({ limit: '5mb' }));
   app.enableCors({
     origin: process.env.WORKSPACE_ORIGIN ?? 'http://localhost:5173',
     allowedHeaders: [

@@ -865,6 +865,11 @@ function EditorBody({
                 ? options.options.subflows?.find((subflow) => subflow.id === id.toLowerCase())?.name
                 : undefined) ?? ''
             }
+            tableName={(id) =>
+              (options.status === 'ready'
+                ? options.options.dataTables?.find((table) => table.id === id.toLowerCase())?.name
+                : undefined) ?? ''
+            }
           />
           <Problems
             open={dockOpen}
@@ -1521,6 +1526,7 @@ const PALETTE_KINDS: Record<
     advanced: [
       ...CONDITIONS,
       { type: 'IDENTIFY', kind: 'IDENTIFY' },
+      { type: 'LOOKUP', kind: 'LOOKUP' },
       { type: 'BOT', kind: 'BOT' },
       { type: 'API', kind: 'API' },
       { type: 'SUBFLOW', kind: 'SUBFLOW' },
@@ -1540,6 +1546,7 @@ const PALETTE_KINDS: Record<
     advanced: [
       ...CONDITIONS,
       { type: 'IDENTIFY', kind: 'IDENTIFY' },
+      { type: 'LOOKUP', kind: 'LOOKUP' },
       { type: 'CALLBACK', kind: 'CALLBACK' },
       { type: 'VOICEMAIL', kind: 'VOICEMAIL' },
       { type: 'TRANSFER', kind: 'TRANSFER' },
@@ -1571,6 +1578,7 @@ const PALETTE_PORTS: Record<string, string[]> = {
   BOT: ['resolved', 'handoff', 'failed', 'timeout'],
   API: ['success', 'failed'],
   IDENTIFY: ['found', 'notFound'],
+  LOOKUP: ['found', 'notFound'],
   CALLBACK: ['scheduled', 'failed'],
   VOICEMAIL: ['recorded', 'failed'],
   TRANSFER: ['failed'],

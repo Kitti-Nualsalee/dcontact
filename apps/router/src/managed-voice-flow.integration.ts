@@ -1751,3 +1751,77 @@ test('#1372 6e a call dropped inside a subflow keeps none of the values of eithe
   assert.equal(state.frames, undefined);
   assert.ok(!storedText([now.run?.state]).includes('"4"'));
 });
+
+test('#1372 6f a call looks a data table up by the digits the caller entered', async (t) => {
+  const f = await fixture(t, { agent: true });
+  const edge = (nodeId: string, portId: string, target: string) => ({
+    edgeId: `${nodeId}_${portId}`,
+    source: { nodeId, portId },
+    target: { nodeId: target },
+  });
+  const tableId = randomUUID();
+  await f.owner.flowDataTable.create({
+    data: {
+      tenantId: f.tenantId,
+      id: tableId,
+      name: 'Accounts',
+      columns: [{ key: 'vip', type: 'boolean' }],
+      rows: [['471', true]],
+      rowCount: 1,
+      createdByUserId: f.actor,
+      updatedByUserId: f.actor,
+    },
+  });
+  const main = {
+    schemaVersion: 'FLOW_AUTHORING_V1',
+    family: 'VOICE',
+    variables: [
+      { key: 'account', type: 'string' },
+      { key: 'vip', type: 'boolean', defaultValue: false },
+    ],
+    trigger: { nodeId: 'start', type: 'TRIGGER' },
+    nodes: [
+      {
+        nodeId: 'ask',
+        type: 'COLLECT',
+        config: {
+          mode: 'DIGITS',
+          audio: { th: [f.clips.ask] },
+          assign: 'account',
+          minDigits: 2,
+          maxDigits: 4,
+          terminator: '#',
+          interDigitSec: 3,
+          timeoutSec: 8,
+          maxAttempts: 2,
+        },
+      },
+      {
+        nodeId: 'find',
+        type: 'LOOKUP',
+        config: { tableId, key: { var: 'account' }, assign: [{ column: 'vip', var: 'vip' }] },
+      },
+      { nodeId: 'known', type: 'END', config: { audio: { th: [f.clips.bye] } } },
+      { nodeId: 'sorry', type: 'END', config: { audio: { th: [f.clips.nobody] } } },
+    ],
+    edges: [
+      edge('start', 'next', 'ask'),
+      edge('ask', 'done', 'find'),
+      edge('ask', 'noMatch', 'sorry'),
+      edge('ask', 'timeout', 'sorry'),
+      edge('find', 'found', 'known'),
+      edge('find', 'notFound', 'sorry'),
+    ],
+    settings: { fallbackNodeId: 'sorry' },
+  };
+  const compiled = compileFlow(main);
+  assert.equal(compiled.ok, true, JSON.stringify(compiled.diagnostics));
+  await f.owner.$executeRaw`UPDATE flow_versions SET document=${JSON.stringify(main)}::jsonb,
+    compiled=${JSON.stringify((compiled as { compiled: object }).compiled)}::jsonb
+    WHERE tenant_id=${f.tenantId}::uuid`;
+  await f.created();
+  for (const key of ['4', '7', '1', '#']) await f.press(key);
+  assert.deepEqual(clipsOf(f.line.at(-1)), [f.clips.bye]);
+  const run = (await f.state()).run!.state as { vars: Record<string, unknown> };
+  assert.equal(run.vars.vip, true);
+});

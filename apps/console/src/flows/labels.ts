@@ -70,6 +70,7 @@ export function portLabel(t: FlowT, node: FlowNode, portId: string, language: st
   if (node.type === 'VOICEMAIL') return t(`port.voicemail.${portId}` as never);
   if (node.type === 'TRANSFER') return t(`port.transfer.${portId}` as never);
   if (node.type === 'SUBFLOW') return t(`port.subflow.${portId}` as never);
+  if (node.type === 'LOOKUP') return t(`port.lookup.${portId}` as never);
   return (RESERVED_PORT_IDS as readonly string[]).includes(portId)
     ? t(`port.${portId}` as never)
     : portId;
@@ -92,6 +93,8 @@ export function nodeSummary(
   promptName: (id: string) => string = () => '',
   /** #1372 6e the name of a published subflow by id; '' when it is not one */
   subflowName: (id: string) => string = () => '',
+  /** #1372 6f the name of a data table by id; '' when there is none */
+  tableName: (id: string) => string = () => '',
 ): string {
   switch (node.type) {
     case 'TRIGGER':
@@ -137,6 +140,9 @@ export function nodeSummary(
       const count = node.config.assign?.length ?? 0;
       return count ? t('nodeSummary.identify', { count }) : t('nodeSummary.identifyOnly');
     }
+    case 'LOOKUP':
+      if (!node.config.tableId) return t('nodeSummary.noTable');
+      return tableName(node.config.tableId) || t('nodeSummary.tableMissing');
     case 'CALLBACK':
       return node.config.queueId ? '' : t('nodeSummary.noQueue');
     case 'VOICEMAIL':

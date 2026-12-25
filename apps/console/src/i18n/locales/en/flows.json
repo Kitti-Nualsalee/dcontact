@@ -241,6 +241,10 @@
     },
     "subflow": {
       "done": "Done"
+    },
+    "lookup": {
+      "found": "Row found",
+      "notFound": "No row"
     }
   },
   "node": {
@@ -265,7 +269,8 @@
     "CALLBACK": "Callback request",
     "VOICEMAIL": "Voicemail",
     "TRANSFER": "Transfer out",
-    "SUBFLOW": "Subflow"
+    "SUBFLOW": "Subflow",
+    "LOOKUP": "Look up a table"
   },
   "nodeHelp": {
     "PLAY": "Send a message, then continue",
@@ -290,7 +295,8 @@
     "CALLBACK": "Books a callback on the caller's number for a queue's team",
     "VOICEMAIL": "The caller leaves a voice message; the queue's team listens and calls back",
     "TRANSFER": "Sends the call to an outside number, such as a branch or a partner",
-    "SUBFLOW": "Runs a published subflow, then goes on"
+    "SUBFLOW": "Runs a published subflow, then goes on",
+    "LOOKUP": "Find a row of a data table by a key and keep its columns in variables"
   },
   "nodeSummary": {
     "text": "Saves to {{key}}",
@@ -318,7 +324,9 @@
     "transfer": "To {{number}}",
     "noNumber": "No number yet",
     "noSubflow": "No subflow chosen",
-    "subflowMissing": "Subflow not published"
+    "subflowMissing": "Subflow not published",
+    "noTable": "No table chosen",
+    "tableMissing": "Table no longer exists"
   },
   "palette": {
     "title": "Add step",
@@ -472,6 +480,29 @@
       "note": "Only the values above cross between the flows. Work already in the flow keeps the subflow version it started with.",
       "pickOne": "Pick the subflow to run",
       "loading": "Loading subflows…"
+    },
+    "lookup": {
+      "title": "Look up a table",
+      "help": "Finds the row whose key matches, ignoring case and spaces at either end, and takes the Found exit. No match or an empty key takes Not found.",
+      "table": "Data table",
+      "pickOne": "Choose a table",
+      "missing": "This table no longer exists. Choose another",
+      "loading": "Loading tables…",
+      "none": "No data tables yet. Add one under Flows › Data tables",
+      "unknown": "Table that no longer exists",
+      "keySource": "Key to look for",
+      "keyVar": "From a variable",
+      "keyValue": "A fixed value",
+      "keyVariable": "Variable holding the key",
+      "keyFixed": "Key",
+      "keyHelp": "Matched against the table's key column",
+      "keyMissing": "Choose the variable that holds the key",
+      "columns": "Keep columns in variables",
+      "noColumns": "This table has no columns besides the key",
+      "columnHelp": "Holds {{type}} values. An empty cell leaves the variable as it was",
+      "notKept": "Don't keep",
+      "columnGone": "Column {{column}} is no longer in the table; {{name}} won't be filled. Remove it or pick the table again",
+      "note": "The flow reads the table as it is at the time of the lookup: rows changed later apply without publishing again"
     }
   },
   "variables": {
@@ -717,7 +748,8 @@
       "TEXT_EMPTY": "empty message",
       "AUDIO_EMPTY": "No audio to play",
       "PLAYBACK_FAILED": "Audio could not be played",
-      "SUBFLOW_UNAVAILABLE": "subflow unavailable"
+      "SUBFLOW_UNAVAILABLE": "subflow unavailable",
+      "DATA_TABLE_UNAVAILABLE": "a data table it looks up no longer exists"
     },
     "nodeCurrent": "the test is here",
     "nodeVisited": "the test passed here",
@@ -809,6 +841,7 @@
     "subflowVariables": "Showing the variables of subflow {{name}}",
     "subflowUnnamed": "Unnamed subflow",
     "subflowLoadFailed": "Couldn't load the subflows this flow runs. Check your connection and start again.",
+    "tablesLoadFailed": "Couldn't load the data tables this flow looks up. Try again.",
     "starting": "Starting…"
   },
   "transfer": {
@@ -942,7 +975,8 @@
       "TEXT_EMPTY": "A message had no text",
       "FAILED": "Error",
       "FLOWS_OFF": "Flows were switched off",
-      "SUBFLOW_UNAVAILABLE": "Subflow unavailable"
+      "SUBFLOW_UNAVAILABLE": "Subflow unavailable",
+      "DATA_TABLE_UNAVAILABLE": "A data table it looks up no longer exists"
     },
     "notFound": "This run is no longer kept.",
     "outcomeHelpLine": "{{outcome}}: {{help}}",
@@ -1283,5 +1317,134 @@
   "kind": {
     "FLOW": "Flow",
     "SUBFLOW": "Subflow"
+  },
+  "dataTables": {
+    "title": "Data tables",
+    "subtitle": "Small tables flows look values up in, such as branch opening hours or account tiers",
+    "add": "Add table",
+    "new": "New table",
+    "back": "← All data tables",
+    "search": "Search tables",
+    "count_one": "{{count}} table",
+    "count_other": "{{count}} tables",
+    "loading": "Loading data tables",
+    "loadFailed": "Couldn't load data tables.",
+    "gone": "This table no longer exists. Someone may have deleted it.",
+    "readOnly": "You can view only. Adding or changing data tables needs a tenant Admin.",
+    "forbiddenTitle": "Data tables are not available",
+    "forbidden": "Only Admins and Supervisors can see data tables.",
+    "empty": {
+      "title": "No data tables yet",
+      "body": "Add a table, then use the Look up a table step in a flow to read it.",
+      "readOnly": "An Admin hasn't added any table yet.",
+      "filtered": "No table matches the search."
+    },
+    "col": {
+      "name": "Name",
+      "columns": "Columns",
+      "rows": "Rows",
+      "usedBy": "Used by",
+      "updated": "Updated"
+    },
+    "unused": "Not used by a published flow",
+    "updated": "Updated {{time}}",
+    "liveNote": "Published flows read this table at each lookup, so saved changes apply at once:",
+    "details": "Details",
+    "name": "Name",
+    "description": "Description",
+    "columns": "Columns",
+    "columnsHelp": "Every table has a key column that a flow searches by. Add up to 10 more columns for the values a flow keeps.",
+    "noColumns": "No columns besides the key yet.",
+    "columnKey": "Column code",
+    "columnKeyHelp": "Starts with a lowercase letter; letters, digits and _ only. The code is also the CSV header",
+    "columnLabel": "Display name",
+    "columnType": "Type",
+    "columnUsed": "A published flow may read this column: its code and type must stay",
+    "removeColumn": "Remove column {{name}}",
+    "addColumn": "Add column",
+    "columnCount": "{{count}} of {{max}} columns",
+    "rows": "Rows",
+    "rowsHelp": "Each key appears once. Case and spaces at either end don't count, so “BKK” and “bkk ” are the same key.",
+    "searchRows": "Search by key",
+    "rowCount": "{{count}} of {{max}} rows",
+    "addRow": "Add row",
+    "noRows": "No rows yet. Add rows one by one or import a CSV.",
+    "noRowsReadOnly": "No rows yet.",
+    "noRowMatch": "No row has a matching key.",
+    "keyColumn": "Key",
+    "rowActions": "Actions",
+    "cellLabel": "{{column}}, row {{row}}",
+    "removeRow": "Remove row {{row}}",
+    "empty_value": "(empty)",
+    "true": "Yes",
+    "false": "No",
+    "pages": "Pages of rows",
+    "previous": "Previous",
+    "next": "Next",
+    "page": "Page {{page}} of {{pages}}",
+    "save": "Save",
+    "saving": "Saving…",
+    "saved": "Saved {{name}}",
+    "discard": "Discard changes",
+    "delete": "Delete table",
+    "deleteTitle": "Delete {{name}}?",
+    "deleteBody_one": "The table and its {{count}} row will be deleted. This can't be undone.",
+    "deleteBody_other": "The table and its {{count}} rows will be deleted. This can't be undone.",
+    "deleteInUse": "Published flows use this table: {{names}}. Remove the step from those flows and publish them first.",
+    "deleted": "Deleted {{name}}",
+    "problemCount_one": "{{count}} thing to fix.",
+    "problemCount_other": "{{count}} things to fix.",
+    "problem": {
+      "name": "Enter a name of up to 80 characters",
+      "columnKey": "Column {{index}} needs a code: a lowercase letter first, then letters, digits or _ (not “key”)",
+      "columnKeyShort": "Lowercase letter first, then letters, digits or _",
+      "columnDuplicate": "Two columns have the code {{name}}",
+      "columnLimit": "Up to {{count}} columns besides the key",
+      "rowLimit": "Up to {{count}} rows",
+      "keyEmpty": "Row {{row}} has no key",
+      "keyDuplicate": "Row {{row}} repeats the key {{key}}",
+      "tooLong": "Row {{row}}, {{column}}: up to {{count}} characters",
+      "number": "Row {{row}}, {{column}}: enter a number",
+      "boolean": "Row {{row}}, {{column}}: choose Yes, No or empty",
+      "tooLarge": "The table is too large to save. Shorten values or remove rows.",
+      "description": "Enter a description of up to 500 characters"
+    },
+    "csv": {
+      "import": "Import CSV",
+      "export": "Export CSV",
+      "done_one": "Imported {{count}} row. Review, then save",
+      "done_other": "Imported {{count}} rows. Review, then save",
+      "added": "New text columns: {{names}}",
+      "empty": "The file has no rows.",
+      "noKey": "The first column of the first line must be named key.",
+      "badHeader": "“{{name}}” can't be a column code, or appears twice.",
+      "tooManyColumns": "The file has more columns than a table can keep.",
+      "tooManyRows": "The file has more rows than a table can keep."
+    },
+    "leave": {
+      "title": "Leave without saving?",
+      "body": "Your changes to this table will be lost.",
+      "stay": "Keep editing",
+      "discard": "Discard and leave"
+    },
+    "conflict": {
+      "title": "Someone changed this table",
+      "body": "Another person saved this table after you opened it. Reload to see their version; your changes here will be lost.",
+      "reload": "Reload"
+    },
+    "error": {
+      "NAME_TAKEN": "Another table already has this name.",
+      "IN_USE": "A published flow reads this: it can't be deleted, and the columns it reads must keep their code and type.",
+      "REVISION_CONFLICT": "Someone changed this table after you opened it."
+    },
+    "rowNumber": "#",
+    "columnFallback": "Column {{index}}",
+    "cell": {
+      "keyEmpty": "Enter a key",
+      "keyDuplicate": "This key is used in another row",
+      "tooLong": "Up to {{count}} characters",
+      "number": "Enter a number",
+      "boolean": "Choose Yes, No or empty"
+    }
   }
 }
