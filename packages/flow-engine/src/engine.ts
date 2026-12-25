@@ -15,6 +15,8 @@ import { isWithinBusinessHours, type BusinessHoursSchedule } from './business-ho
 import type { CompiledFlowNode, CompiledFlowV1, LinkedSubflow } from './compile.js';
 import {
   FLOW_LIMITS,
+  dataTableKey,
+  type DataTableColumn,
   type DtmfKey,
   type FlowLanguage,
   type FlowScalar,
@@ -147,7 +149,9 @@ export type FlowFailureReason =
   | 'AUDIO_EMPTY'
   | 'PLAYBACK_FAILED'
   /** #1372 6e a SUBFLOW node without its subflow linked, or a run whose subflow version is gone */
-  | 'SUBFLOW_UNAVAILABLE';
+  | 'SUBFLOW_UNAVAILABLE'
+  /** #1372 6f a LOOKUP ran without the host loading its table, or the table is gone */
+  | 'DATA_TABLE_UNAVAILABLE';
 
 /** what a participant handing the work over said about it; shown to the agent who takes it */
 export interface FlowHandoff {
@@ -213,6 +217,13 @@ export interface FlowCustomer {
   readonly vip: boolean;
 }
 
+/** #1372 6f a data table as the host loads it: its columns, and each row by its key (`dataTableKey`) */
+export interface FlowDataTable {
+  readonly columns: readonly DataTableColumn[];
+  /** values in the order of `columns`; null where the row has none */
+  readonly rows: Readonly<Record<string, readonly FlowScalar[]>>;
+}
+
 /** Values the host loads before calling the engine; the engine never fetches anything. */
 export interface FlowEnvironment {
   readonly now: Date;
@@ -224,6 +235,8 @@ export interface FlowEnvironment {
   readonly promptDurationSec?: Readonly<Record<string, number>>;
   /** #1372 when `compiled.references.identifiesCustomer`: the customer of the work, null when none is known */
   readonly customer?: FlowCustomer | null;
+  /** #1372 6f keyed by lowercase id: the tables of `compiled.references.dataTableIds`; a table that is gone is left out */
+  readonly dataTables?: Readonly<Record<string, FlowDataTable>>;
 }
 
 export type FlowEvent =
@@ -1151,6 +1164,23 @@ class Execution {
         for (const { field, var: key } of config.assign ?? []) {
           const value = customer[field];
           if (value !== null) this.assign(key, value);
+        }
+        return this.take(node, 'found');
+      }
+      case 'LOOKUP': {
+        const config = node.config as Extract<FlowStepNode, { type: 'LOOKUP' }>['config'];
+        const table = this.env.dataTables?.[config.tableId.toLowerCase()];
+        if (!table) throw new NodeFailure('DATA_TABLE_UNAVAILABLE');
+        const key = dataTableKey(this.resolve(config.key));
+        const row = key ? table.rows[key] : undefined;
+        if (!row) return this.take(node, 'notFound');
+        // a column the table no longer has, or a value the row does not have, leaves its variable as it was
+        for (const { column, var: target } of config.assign ?? []) {
+          const at = table.columns.findIndex((candidate) => candidate.key === column);
+          const value = at < 0 ? null : (row[at] ?? null);
+          // a column whose type was changed after the flow was published is not copied into the wrong type
+          const declared = this.compiled.variables[target]?.type;
+          if (value !== null && typeof value === declared) this.assign(target, value);
         }
         return this.take(node, 'found');
       }

@@ -152,6 +152,8 @@ export interface CompiledFlowV1 {
     readonly identifiesCustomer?: true;
     /** #1372 6e SUBFLOW nodes: flow ids (lowercase) the host links before running */
     readonly subflowIds?: readonly string[];
+    /** #1372 6f LOOKUP nodes: data tables (lowercase ids) the host loads (`FlowEnvironment.dataTables`) */
+    readonly dataTableIds?: readonly string[];
   };
 }
 
@@ -220,6 +222,7 @@ interface Scope {
   readonly participantIds: Set<string>;
   readonly connectionIds: Set<string>;
   readonly subflowIds: Set<string>;
+  readonly dataTableIds: Set<string>;
   identifies: boolean;
   readonly out: Collector;
 }
@@ -1082,6 +1085,46 @@ function checkStepNode(scope: Scope, node: Record<string, unknown>, index: numbe
     case 'SUBFLOW':
       checkSubflowCall(scope, config, at);
       break;
+    case 'LOOKUP': {
+      // whether the table has the columns and their types fit is checked by the host, which knows the table
+      if (typeof config.tableId !== 'string' || !UUID.test(config.tableId))
+        scope.out.error('CONFIG_INVALID', 'tableId must be a uuid', {
+          nodeId,
+          path: `${path}.tableId`,
+        });
+      else scope.dataTableIds.add(config.tableId.toLowerCase());
+      checkValueSource(scope, config.key, 'scalar', { nodeId, path: `${path}.key` });
+      if (config.assign === undefined) break;
+      if (!Array.isArray(config.assign) || config.assign.length > FLOW_LIMITS.dataTableColumns) {
+        scope.out.error(
+          'CONFIG_INVALID',
+          `assign must be a list of at most ${FLOW_LIMITS.dataTableColumns} columns`,
+          { nodeId, path: `${path}.assign` },
+        );
+        break;
+      }
+      const columns = new Set<string>();
+      const targets = new Set<string>();
+      config.assign.forEach((item: unknown, i: number) => {
+        const itemAt = { nodeId, path: `${path}.assign[${i}]` };
+        const column = isRecord(item) ? item.column : undefined;
+        if (typeof column !== 'string' || !VARIABLE_KEY.test(column)) {
+          scope.out.error('CONFIG_INVALID', 'column must be a column key', itemAt);
+          return;
+        }
+        if (columns.has(column))
+          scope.out.error('CONFIG_INVALID', `${column} is read twice`, itemAt);
+        columns.add(column);
+        const target = (item as Record<string, unknown>).var;
+        checkAssignTarget(scope, target, 'any', itemAt);
+        if (typeof target === 'string') {
+          if (targets.has(target))
+            scope.out.error('CONFIG_INVALID', `variable ${target} is set twice`, itemAt);
+          targets.add(target);
+        }
+      });
+      break;
+    }
     case 'TRANSFER': {
       checkAudio(scope, config.audio, { nodeId, path: `${path}.audio` }, false);
       if (typeof config.number !== 'string' || !TRANSFER_NUMBER.test(config.number))
@@ -1287,6 +1330,7 @@ export function compileFlow(input: unknown): CompileFlowResult {
     participantIds: new Set(),
     connectionIds: new Set(),
     subflowIds: new Set(),
+    dataTableIds: new Set(),
     identifies: false,
     out,
   };
@@ -1483,6 +1527,7 @@ export function compileFlow(input: unknown): CompileFlowResult {
         ...(scope.connectionIds.size ? { connectionIds: [...scope.connectionIds].sort() } : {}),
         ...(scope.identifies ? { identifiesCustomer: true as const } : {}),
         ...(scope.subflowIds.size ? { subflowIds: [...scope.subflowIds].sort() } : {}),
+        ...(scope.dataTableIds.size ? { dataTableIds: [...scope.dataTableIds].sort() } : {}),
       },
     },
   };

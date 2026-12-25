@@ -75,7 +75,32 @@ export const FLOW_LIMITS = Object.freeze({
   apiResultPathLength: 200,
   /** #1372 6e subflows called inside one another below the main flow (flow-engine.md §5.3) */
   subflowDepth: 3,
+  /** #1372 6f a data table: columns besides the key, rows, characters in a key or a value */
+  dataTableColumns: 10,
+  dataTableRows: 1_000,
+  dataTableValueLength: 200,
 } as const);
+
+/** #1372 6f the type of a value in a data table column, as variables have */
+export type DataTableColumnType = 'string' | 'number' | 'boolean';
+
+/** #1372 6f a column of a data table, besides its key */
+export interface DataTableColumn {
+  readonly key: string;
+  readonly label?: string;
+  readonly type: DataTableColumnType;
+}
+
+/**
+ * #1372 6f how a LOOKUP compares the key it was given with the keys of the table: spaces around it and the case of
+ * Latin letters do not count, so "BKK " finds "bkk"
+ */
+export function dataTableKey(value: unknown): string {
+  return String(value ?? '')
+    .normalize('NFC')
+    .trim()
+    .toLowerCase();
+}
 
 export type LocalizedText = Partial<Record<FlowLanguage, string>>;
 
@@ -363,6 +388,18 @@ export type FlowStepNode = NodeBase &
       }
     | {
         /**
+         * #1372 6f finds the row of a data table the tenant keeps (`tableId`) whose key equals `key`
+         * (`dataTableKey`), and copies columns of it into variables. No row, or no key: `notFound`
+         */
+        readonly type: 'LOOKUP';
+        readonly config: {
+          readonly tableId: string;
+          readonly key: ValueSource<FlowScalar>;
+          readonly assign?: readonly { readonly column: string; readonly var: string }[];
+        };
+      }
+    | {
+        /**
          * #1372 6e runs a published subflow (`FlowDocumentV1.kind` SUBFLOW) of the same family, then goes on by
          * `done` when it reaches an END. Only the values named here cross: `inputs` set the subflow's contract
          * inputs from this flow, `outputs` copy its contract outputs into this flow's variables. The run keeps the
@@ -429,6 +466,7 @@ export const FLOW_NODE_TYPES_BY_FAMILY: Readonly<Record<FlowFamily, readonly Flo
       'CONDITION',
       'SETVAR',
       'IDENTIFY',
+      'LOOKUP',
       'BOT',
       'API',
       'QUEUE',
@@ -442,6 +480,7 @@ export const FLOW_NODE_TYPES_BY_FAMILY: Readonly<Record<FlowFamily, readonly Flo
       'CONDITION',
       'SETVAR',
       'IDENTIFY',
+      'LOOKUP',
       'BOT',
       'QUEUE',
       'CALLBACK',
@@ -478,6 +517,7 @@ export function outputPorts(node: FlowNode): readonly string[] {
     case 'API':
       return ['success', 'failed'];
     case 'IDENTIFY':
+    case 'LOOKUP':
       return ['found', 'notFound'];
     case 'QUEUE':
       // #1372 6b a voice queue with a wait limit may go on in the flow when nobody answered in time (ADR-042 §7)
@@ -530,6 +570,7 @@ export const FLOW_STEP_NODE_TYPES: readonly FlowStepNodeType[] = Object.freeze([
   'CONDITION',
   'SETVAR',
   'IDENTIFY',
+  'LOOKUP',
   'BOT',
   'API',
   'QUEUE',
