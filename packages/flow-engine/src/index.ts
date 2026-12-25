@@ -7,3 +7,4 @@ export * from './participant.js';
 export * from './participant-simulator.js';
 export * from './participant-contract.js';
 export * from './redact.js';
+export * from './subflow.js';

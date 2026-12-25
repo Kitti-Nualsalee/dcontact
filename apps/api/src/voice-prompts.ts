@@ -85,7 +85,11 @@ async function usage(tx: Tx, tenantId: string) {
 async function playingNow(tx: Tx, tenantId: string, assetId: string): Promise<boolean> {
   const rows = await tx.$queryRaw<unknown[]>(Prisma.sql`
     SELECT 1 FROM flow_runs r
-    JOIN flow_versions v ON v.tenant_id = r.tenant_id AND v.id = r.flow_version_id
+    JOIN flow_versions v ON v.tenant_id = r.tenant_id AND (
+      v.id = r.flow_version_id
+      -- #1372 6e a subflow version the call pinned when it started plays on even after a newer one is published
+      OR v.id::text IN (SELECT value FROM jsonb_each_text(COALESCE(r.state -> 'pins', '{}'::jsonb)))
+    )
     WHERE r.tenant_id = ${tenantId}::uuid AND r.ended_at IS NULL
       AND v.compiled -> 'references' -> 'promptAssetIds' ? ${assetId}
     UNION ALL

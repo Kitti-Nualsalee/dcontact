@@ -43,7 +43,13 @@ import {
   TextField,
   toastQueue,
 } from '@d-contact/ui-react';
-import type { FlowApi, FlowSummary, FlowVersionDetail, FlowVersionSummary } from './api.js';
+import {
+  FlowApiError,
+  type FlowApi,
+  type FlowSummary,
+  type FlowVersionDetail,
+  type FlowVersionSummary,
+} from './api.js';
 import { FlowCanvas, NodeIcon, type CanvasHandle } from './canvas.js';
 import {
   autoLayout,
@@ -54,7 +60,9 @@ import {
   initialEditor,
   isDirty,
   outlineOrder,
+  contractRole,
   paletteFor,
+  type ContractRole,
   type FlowCommand,
 } from './model.js';
 import {
@@ -599,11 +607,23 @@ function EditorBody({
               }),
             }))}
           />
-          <Button size="sm" variant="ghost" onPress={() => setEntriesOpen(true)}>
-            {flow.entries.length
-              ? t('editor.entries.count', { count: flow.entries.length })
-              : t('editor.entries.none')}
-          </Button>
+          {flow.kind === 'SUBFLOW' ? (
+            // #1372 6e a subflow has no entry point; it shows who calls it instead
+            <span className="flows-muted">
+              {flow.callers?.length
+                ? t('list.usedByNames', {
+                    count: flow.callers.length,
+                    flows: flow.callers.map((caller) => caller.name).join(', '),
+                  })
+                : t('list.unused')}
+            </span>
+          ) : (
+            <Button size="sm" variant="ghost" onPress={() => setEntriesOpen(true)}>
+              {flow.entries.length
+                ? t('editor.entries.count', { count: flow.entries.length })
+                : t('editor.entries.none')}
+            </Button>
+          )}
           {!isDraft ? (
             <Button
               size="sm"
@@ -840,6 +860,11 @@ function EditorBody({
             onCommand={command}
             onAddAfter={(nodeId) => setPalette({ nodeId })}
             trail={trail}
+            subflowName={(id) =>
+              (options.status === 'ready'
+                ? options.options.subflows?.find((subflow) => subflow.id === id.toLowerCase())?.name
+                : undefined) ?? ''
+            }
           />
           <Problems
             open={dockOpen}
@@ -1286,6 +1311,18 @@ function Variables({
                   {variable.sensitive ? (
                     <Badge tone="attention">{t('variables.sensitive')}</Badge>
                   ) : null}
+                  {contractRole(document, variable.key).input !== 'none' ? (
+                    <Badge>
+                      {t('variables.contractInputBadge', {
+                        need: t(
+                          `variables.contractInput_${contractRole(document, variable.key).input}` as never,
+                        ),
+                      })}
+                    </Badge>
+                  ) : null}
+                  {contractRole(document, variable.key).output ? (
+                    <Badge>{t('variables.contractOutput')}</Badge>
+                  ) : null}
                 </span>
                 {used ? (
                   <span className="flows-muted">{t('variables.inUse', { count: used })}</span>
@@ -1315,11 +1352,12 @@ function Variables({
           document={document}
           variable={editing === 'new' ? null : editing}
           onClose={() => setEditing(null)}
-          onSave={(variable, previousKey) => {
+          onSave={(variable, previousKey, contract) => {
             onCommand({
               type: 'UPSERT_VARIABLE',
               variable,
               ...(previousKey ? { previousKey } : {}),
+              ...(contract ? { contract } : {}),
             });
             setEditing(null);
           }}
@@ -1338,9 +1376,17 @@ function VariableDialog({
   document: FlowDocumentV1;
   variable: FlowVariableDeclaration | null;
   onClose: () => void;
-  onSave: (variable: FlowVariableDeclaration, previousKey?: string) => void;
+  onSave: (
+    variable: FlowVariableDeclaration,
+    previousKey?: string,
+    contract?: ContractRole,
+  ) => void;
 }) {
   const { t } = useTranslation('flows');
+  const subflow = document.kind === 'SUBFLOW';
+  const [role, setRole] = useState<ContractRole>(
+    variable ? contractRole(document, variable.key) : { input: 'none', output: false },
+  );
   const [key, setKey] = useState(variable?.key ?? '');
   const [label, setLabel] = useState(variable?.label ?? '');
   const [type, setType] = useState<FlowVariableType>(variable?.type ?? 'string');
@@ -1362,6 +1408,7 @@ function VariableDialog({
         ...(sensitive ? { sensitive: true } : {}),
       },
       variable?.key,
+      subflow ? role : undefined,
     );
   };
   return (
@@ -1420,6 +1467,26 @@ function VariableDialog({
           {t('variables.sensitive')}
         </Checkbox>
         <p className="flows-muted">{t('variables.sensitiveHelp')}</p>
+        {subflow ? (
+          <>
+            <Select
+              label={t('variables.contractInputRole')}
+              description={t('variables.contractInputHelp')}
+              selectedKey={role.input}
+              onSelectionChange={(next) =>
+                setRole({ ...role, input: next as ContractRole['input'] })
+              }
+              options={(['none', 'optional', 'required'] as const).map((id) => ({
+                id,
+                label: t(`variables.contractInput_${id}`),
+              }))}
+            />
+            <Checkbox isSelected={role.output} onChange={(output) => setRole({ ...role, output })}>
+              {t('variables.contractOutputRole')}
+            </Checkbox>
+            <p className="flows-muted">{t('variables.contractOutputHelp')}</p>
+          </>
+        ) : null}
       </form>
     </Dialog>
   );
@@ -1456,6 +1523,7 @@ const PALETTE_KINDS: Record<
       { type: 'IDENTIFY', kind: 'IDENTIFY' },
       { type: 'BOT', kind: 'BOT' },
       { type: 'API', kind: 'API' },
+      { type: 'SUBFLOW', kind: 'SUBFLOW' },
     ],
   },
   VOICE: {
@@ -1476,6 +1544,7 @@ const PALETTE_KINDS: Record<
       { type: 'VOICEMAIL', kind: 'VOICEMAIL' },
       { type: 'TRANSFER', kind: 'TRANSFER' },
       { type: 'BOT', kind: 'BOT' },
+      { type: 'SUBFLOW', kind: 'SUBFLOW' },
     ],
   },
 };
@@ -1505,6 +1574,7 @@ const PALETTE_PORTS: Record<string, string[]> = {
   CALLBACK: ['scheduled', 'failed'],
   VOICEMAIL: ['recorded', 'failed'],
   TRANSFER: ['failed'],
+  SUBFLOW: ['done'],
   QUEUE: ['failed'],
   END: [],
 };
@@ -1585,7 +1655,8 @@ function Palette({
                                     ? `port.${item.kind === 'BOT' ? 'bot' : 'api'}.${port}`
                                     : item.kind === 'CALLBACK' ||
                                         item.kind === 'VOICEMAIL' ||
-                                        item.kind === 'TRANSFER'
+                                        item.kind === 'TRANSFER' ||
+                                        item.kind === 'SUBFLOW'
                                       ? `port.${item.kind.toLowerCase()}.${port}`
                                       : `port.${port}`) as never,
                               ),
@@ -1736,7 +1807,24 @@ function PublishDialog({
       onDone(published);
     } catch (error) {
       setBusy(false);
-      setFailure(errorText(t, error));
+      // #1372 6e a subflow version refused for a flow that calls it: name the flow, not the subflow's own steps
+      const broken =
+        error instanceof FlowApiError
+          ? error.diagnostics.filter((item) => item.path?.startsWith('callers.'))
+          : [];
+      setFailure(
+        broken.length
+          ? t('publish.subflowBreaks', {
+              flows: broken
+                .map(
+                  (item) =>
+                    flow.callers?.find((caller) => `callers.${caller.id}` === item.path)?.name ??
+                    t('sim.subflowUnnamed'),
+                )
+                .join(', '),
+            })
+          : errorText(t, error),
+      );
     }
   };
   const errorItems = placed.filter((item) => item.diagnostic.severity === 'error');
@@ -1778,7 +1866,18 @@ function PublishDialog({
       )}
     >
       <div className="flows-form">
-        <p>{entries ? t('publish.impact', { entries }) : t('publish.noEntries')}</p>
+        {flow.kind === 'SUBFLOW' ? (
+          // #1372 6e publishing a subflow changes every flow that calls it, for new work
+          <p>
+            {flow.callers?.length
+              ? t('publish.subflowImpact', {
+                  flows: flow.callers.map((caller) => caller.name).join(', '),
+                })
+              : t('publish.subflowUnused')}
+          </p>
+        ) : (
+          <p>{entries ? t('publish.impact', { entries }) : t('publish.noEntries')}</p>
+        )}
         {!rollback ? (
           blocked ? (
             <div role="alert">

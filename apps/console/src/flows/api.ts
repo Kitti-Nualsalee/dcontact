@@ -15,7 +15,7 @@ import type {
 
 import { createVoicePromptApi, type VoicePromptApi } from './prompts-api.js';
 import { createAutomationApi, type AutomationApi } from './automation-api.js';
-import type { SimulatorScript } from '@d-contact/flow-engine';
+import type { CompiledSubflowContract, SimulatorScript } from '@d-contact/flow-engine';
 
 export type FlowEntryKind = 'WEBCHAT_WIDGET' | 'LINE_CHANNEL' | 'VOICE_DESTINATION';
 
@@ -33,11 +33,17 @@ export interface FlowEntry {
   revision: number;
 }
 
+export type FlowKind = 'FLOW' | 'SUBFLOW';
+
 export interface FlowSummary {
   id: string;
   name: string;
   description: string;
   family: FlowFamily;
+  /** #1372 6e absent from servers before it */
+  kind?: FlowKind;
+  /** #1372 6e SUBFLOW: flows whose draft or published version calls it */
+  callers?: { id: string; name: string }[];
   revision: number;
   publishedVersion: number | null;
   draftVersion: number | null;
@@ -78,6 +84,15 @@ export interface FlowOptions {
   }[];
   /** #1331 endpoints an API step can call */
   connections?: { id: string; name: string; enabled: boolean }[];
+  /** #1372 6e published subflows a SUBFLOW step can call, with what each takes and gives back */
+  subflows?: FlowSubflowOption[];
+}
+
+export interface FlowSubflowOption {
+  id: string;
+  name: string;
+  family: FlowFamily;
+  contract: CompiledSubflowContract;
 }
 
 export interface BusinessHoursSchedule {
@@ -128,6 +143,8 @@ export interface FlowRunDetail extends FlowRunItem {
   traceDropped: number;
   /** the server left out what the customer typed (only an Admin sees it) */
   valuesHidden: boolean;
+  /** #1372 6e names of the subflows its steps belong to */
+  subflows?: { id: string; name: string }[];
 }
 
 export class FlowApiError extends Error {
@@ -149,6 +166,8 @@ export interface FlowApi {
     name: string;
     description?: string;
     family: FlowFamily;
+    /** #1372 6e fixed once created */
+    kind?: FlowKind;
     /** imported or duplicated: the first draft; otherwise the server's starter document */
     document?: FlowDocumentV1;
   }): Promise<FlowSummary>;

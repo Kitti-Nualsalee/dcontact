@@ -108,14 +108,14 @@ const voiceDocument = (assetId: string) => ({
 });
 
 /** A published voice flow, written directly: the authoring API creates chat flows only for now. */
-async function publishedFlow(f: Fixture, assetId: string) {
+async function publishedFlow(f: Fixture, assetId: string, name = 'Main line') {
   const compiled = await withTenantDatabaseTransaction(application, f.tenantId, (tx) =>
     diagnose(tx, f.tenantId, voiceDocument(assetId)),
   );
   assert.ok(compiled.compiled, JSON.stringify(compiled.diagnostics));
   const by = { createdByUserId: f.admin.userId, updatedByUserId: f.admin.userId };
   const flow = await owner.flow.create({
-    data: { tenantId: f.tenantId, name: 'Main line', family: 'VOICE', ...by },
+    data: { tenantId: f.tenantId, name, family: 'VOICE', ...by },
   });
   const version = await owner.flowVersion.create({
     data: {
@@ -262,6 +262,17 @@ test('a file a published flow or a call in progress plays cannot be deleted', as
       entryId: randomUUID(),
       status: 'WAITING',
       state: {},
+    },
+  });
+  await rejects(prompts.remove(f.admin, file.id), 'IN_USE');
+  // #1372 6e the call runs another flow, but pinned a version that plays the file as one of its subflows
+  const other = await publishedFlow(f, (await add(f, 'Other')).id, 'Other line');
+  await owner.flowRun.update({
+    where: { tenantId_id: { tenantId: f.tenantId, id: run.id } },
+    data: {
+      flowId: other.flow.id,
+      flowVersionId: other.version.id,
+      state: { pins: { [flow.id]: version.id } },
     },
   });
   await rejects(prompts.remove(f.admin, file.id), 'IN_USE');

@@ -30,7 +30,7 @@ import {
   Tabs,
   TextField,
 } from '@d-contact/ui-react';
-import type { FlowEntry, FlowOptions } from './api.js';
+import type { FlowEntry, FlowOptions, FlowSubflowOption } from './api.js';
 import { defaultNode, edgeFrom, findNode, outlineOrder, type FlowCommand } from './model.js';
 import {
   nodeAudio,
@@ -513,6 +513,17 @@ function NodeSettings({
         </Group>
       );
     }
+    case 'SUBFLOW':
+      return (
+        <SubflowSettings
+          node={node}
+          family={document.family}
+          variables={variables}
+          subflows={options?.subflows}
+          readOnly={readOnly}
+          update={update}
+        />
+      );
     case 'TRANSFER': {
       const config = node.config;
       // spaces, dashes, dots and brackets the Admin types are left out; the rest must be a number an outside call may dial
@@ -1320,6 +1331,160 @@ function IdentifySettings({
       <p className="flows-muted">
         {t(voice ? 'settings.identify.noteVoice' : 'settings.identify.note')}
       </p>
+    </Group>
+  );
+}
+
+/**
+ * #1372 6e which subflow runs and what crosses: each input of its contract from a variable of this flow, each output
+ * into one. Only variables of the same type are offered; a value given in confidence stays in confidence both ways.
+ */
+function SubflowSettings({
+  node,
+  family,
+  variables,
+  subflows,
+  readOnly,
+  update,
+}: {
+  node: Extract<FlowStepNode, { type: 'SUBFLOW' }>;
+  family: FlowDocumentV1['family'];
+  variables: FlowDocumentV1['variables'];
+  subflows: FlowSubflowOption[] | undefined;
+  readOnly: boolean;
+  update: (node: FlowStepNode) => void;
+}) {
+  const { t } = useTranslation('flows');
+  const config = node.config;
+  const offered = (subflows ?? []).filter((subflow) => subflow.family === family);
+  const chosen = offered.find((subflow) => subflow.id === config.flowId.toLowerCase());
+  const label = (key: string) => {
+    const variable = variables.find((item) => item.key === key);
+    return variable?.label ? `${variable.label} (${key})` : key;
+  };
+  const fitting = (type: string, sensitiveOnly: boolean, allowSensitive: boolean) =>
+    variables.filter(
+      (variable) =>
+        variable.type === type &&
+        (!sensitiveOnly || variable.sensitive) &&
+        (allowSensitive || !variable.sensitive),
+    );
+  const typeName = (type: string) => t(`variables.type_${type}` as never);
+  return (
+    <Group title={t('settings.subflow.title')}>
+      <p className="flows-muted">{t('settings.subflow.help')}</p>
+      <Select
+        label={t('settings.subflow.flow')}
+        placeholder={t('settings.pick')}
+        selectedKey={config.flowId ? config.flowId.toLowerCase() : null}
+        isDisabled={readOnly || subflows === undefined}
+        isRequired
+        isInvalid={subflows !== undefined && !chosen}
+        errorMessage={t(config.flowId ? 'settings.subflow.missing' : 'settings.subflow.pickOne')}
+        description={
+          subflows === undefined
+            ? t('settings.subflow.loading')
+            : offered.length
+              ? undefined
+              : t('settings.subflow.none')
+        }
+        onSelectionChange={(key) =>
+          // what crosses belongs to the subflow picked: a new one starts with nothing mapped
+          update({ ...node, config: { flowId: String(key), inputs: [], outputs: [] } })
+        }
+        options={[
+          ...offered.map((subflow) => ({ id: subflow.id, label: subflow.name })),
+          ...(config.flowId && !chosen
+            ? [{ id: config.flowId.toLowerCase(), label: t('settings.subflow.unknown') }]
+            : []),
+        ]}
+      />
+      {chosen ? (
+        <>
+          <h4 className="flow-settings-heading">{t('settings.subflow.inputs')}</h4>
+          {chosen.contract.inputs.length === 0 ? (
+            <p className="flows-muted">{t('settings.subflow.noInputs')}</p>
+          ) : null}
+          {chosen.contract.inputs.map((slot) => {
+            const given = config.inputs?.find((item) => item.key === slot.key);
+            const current = given && 'var' in given.source ? given.source.var : undefined;
+            const options = fitting(slot.type, false, slot.sensitive);
+            return (
+              <Select
+                key={slot.key}
+                label={slot.key}
+                description={t(
+                  slot.required
+                    ? 'settings.subflow.inputRequired'
+                    : 'settings.subflow.inputOptional',
+                  { type: typeName(slot.type) },
+                )}
+                selectedKey={current ?? NONE}
+                isDisabled={readOnly}
+                isRequired={slot.required}
+                isInvalid={slot.required && !current}
+                errorMessage={t('settings.subflow.inputMissing')}
+                onSelectionChange={(key) => {
+                  const rest = (config.inputs ?? []).filter((item) => item.key !== slot.key);
+                  const inputs =
+                    key === NONE || key === null
+                      ? rest
+                      : [...rest, { key: slot.key, source: { var: String(key) } }];
+                  update({ ...node, config: { ...config, inputs } });
+                }}
+                options={[
+                  { id: NONE, label: t('settings.subflow.notGiven') },
+                  ...options.map((variable) => ({ id: variable.key, label: label(variable.key) })),
+                  ...(current && !options.some((variable) => variable.key === current)
+                    ? [{ id: current, label: label(current) }]
+                    : []),
+                ]}
+              />
+            );
+          })}
+          <h4 className="flow-settings-heading">{t('settings.subflow.outputs')}</h4>
+          {chosen.contract.outputs.length === 0 ? (
+            <p className="flows-muted">{t('settings.subflow.noOutputs')}</p>
+          ) : null}
+          {chosen.contract.outputs.map((slot) => {
+            const current = config.outputs?.find((item) => item.key === slot.key)?.var;
+            // two outputs never fill the same variable
+            const taken = new Set(
+              (config.outputs ?? [])
+                .filter((item) => item.key !== slot.key)
+                .map((item) => item.var),
+            );
+            const options = fitting(slot.type, slot.sensitive, true).filter(
+              (variable) => !taken.has(variable.key),
+            );
+            return (
+              <Select
+                key={slot.key}
+                label={slot.key}
+                description={t('settings.subflow.outputHelp', { type: typeName(slot.type) })}
+                selectedKey={current ?? NONE}
+                isDisabled={readOnly}
+                onSelectionChange={(key) => {
+                  const rest = (config.outputs ?? []).filter((item) => item.key !== slot.key);
+                  const outputs =
+                    key === NONE || key === null
+                      ? rest
+                      : [...rest, { key: slot.key, var: String(key) }];
+                  update({ ...node, config: { ...config, outputs } });
+                }}
+                options={[
+                  { id: NONE, label: t('settings.subflow.notKept') },
+                  ...options.map((variable) => ({ id: variable.key, label: label(variable.key) })),
+                  ...(current && !options.some((variable) => variable.key === current)
+                    ? [{ id: current, label: label(current) }]
+                    : []),
+                ]}
+              />
+            );
+          })}
+          <p className="flows-muted">{t('settings.subflow.note')}</p>
+        </>
+      ) : null}
     </Group>
   );
 }

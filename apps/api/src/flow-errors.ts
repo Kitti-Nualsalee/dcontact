@@ -13,6 +13,8 @@ export type FlowErrorCode =
   | 'NOT_PUBLISHABLE'
   | 'NOT_PUBLISHED'
   | 'FAMILY_MISMATCH'
+  // #1372 6e a subflow is called by flows, never bound to an entry point
+  | 'SUBFLOW_NOT_BINDABLE'
   // #1248: the voice settings of the tenant are being changed or read right now; trying again works
   | 'CONFIG_BUSY'
   // #1214: business hours and closures
@@ -34,6 +36,7 @@ const STATUS: Record<FlowErrorCode, number> = {
   NOT_PUBLISHABLE: 422,
   NOT_PUBLISHED: 409,
   FAMILY_MISMATCH: 422,
+  SUBFLOW_NOT_BINDABLE: 422,
   CONFIG_BUSY: 409,
   IN_USE: 409,
   LIMIT_REACHED: 409,

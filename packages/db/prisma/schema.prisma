@@ -8572,6 +8572,8 @@ model Flow {
   description        String   @default("")
   /// CHAT | VOICE
   family             String
+  /// FLOW | SUBFLOW (#1372 6e); fixed at creation
+  kind               String   @default("FLOW")
   publishedVersionId String?  @map("published_version_id") @db.Uuid
   revision           Int      @default(1)
   createdByUserId    String   @map("created_by_user_id") @db.Uuid

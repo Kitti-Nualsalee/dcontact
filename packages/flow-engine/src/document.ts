@@ -73,6 +73,8 @@ export const FLOW_LIMITS = Object.freeze({
   apiRetriesMax: 2,
   apiPathLength: 500,
   apiResultPathLength: 200,
+  /** #1372 6e subflows called inside one another below the main flow (flow-engine.md §5.3) */
+  subflowDepth: 3,
 } as const);
 
 export type LocalizedText = Partial<Record<FlowLanguage, string>>;
@@ -360,6 +362,23 @@ export type FlowStepNode = NodeBase &
         };
       }
     | {
+        /**
+         * #1372 6e runs a published subflow (`FlowDocumentV1.kind` SUBFLOW) of the same family, then goes on by
+         * `done` when it reaches an END. Only the values named here cross: `inputs` set the subflow's contract
+         * inputs from this flow, `outputs` copy its contract outputs into this flow's variables. The run keeps the
+         * subflow version it started with (flow-engine.md §5.3)
+         */
+        readonly type: 'SUBFLOW';
+        readonly config: {
+          readonly flowId: string;
+          readonly inputs?: readonly {
+            readonly key: string;
+            readonly source: ValueSource<FlowScalar>;
+          }[];
+          readonly outputs?: readonly { readonly key: string; readonly var: string }[];
+        };
+      }
+    | {
         readonly type: 'END';
         readonly config: {
           readonly text?: LocalizedText;
@@ -378,9 +397,19 @@ export interface FlowEdge {
   readonly target: { readonly nodeId: string };
 }
 
+/** #1372 6e what a subflow takes and gives back; each key is one of its declared variables */
+export interface FlowSubflowContract {
+  readonly inputs: readonly { readonly key: string; readonly required?: boolean }[];
+  readonly outputs: readonly { readonly key: string }[];
+}
+
 export interface FlowDocumentV1 {
   readonly schemaVersion: typeof FLOW_SCHEMA_VERSION;
   readonly family: FlowFamily;
+  /** #1372 6e SUBFLOW: called from other flows only, never bound to an entry point; absent means FLOW */
+  readonly kind?: 'FLOW' | 'SUBFLOW';
+  /** SUBFLOW only */
+  readonly contract?: FlowSubflowContract;
   readonly variables: readonly FlowVariableDeclaration[];
   readonly trigger: FlowTriggerNode;
   readonly nodes: readonly FlowStepNode[];
@@ -394,7 +423,18 @@ export interface FlowDocumentV1 {
 /** Node types available per family in this compiler version (ADR-042 §6). */
 export const FLOW_NODE_TYPES_BY_FAMILY: Readonly<Record<FlowFamily, readonly FlowStepNodeType[]>> =
   Object.freeze({
-    CHAT: ['PLAY', 'COLLECT', 'CONDITION', 'SETVAR', 'IDENTIFY', 'BOT', 'API', 'QUEUE', 'END'],
+    CHAT: [
+      'PLAY',
+      'COLLECT',
+      'CONDITION',
+      'SETVAR',
+      'IDENTIFY',
+      'BOT',
+      'API',
+      'QUEUE',
+      'SUBFLOW',
+      'END',
+    ],
     // a voice BOT hands the call to a voice bot over SIP (`VOICE_SIP`, #1365)
     VOICE: [
       'PLAY',
@@ -407,6 +447,7 @@ export const FLOW_NODE_TYPES_BY_FAMILY: Readonly<Record<FlowFamily, readonly Flo
       'CALLBACK',
       'VOICEMAIL',
       'TRANSFER',
+      'SUBFLOW',
       'END',
     ],
   });
@@ -448,6 +489,8 @@ export function outputPorts(node: FlowNode): readonly string[] {
     case 'TRANSFER':
       // answered: the caller is with the number and the flow is over
       return ['failed'];
+    case 'SUBFLOW':
+      return ['done'];
     case 'END':
       return [];
   }
@@ -493,6 +536,7 @@ export const FLOW_STEP_NODE_TYPES: readonly FlowStepNodeType[] = Object.freeze([
   'CALLBACK',
   'VOICEMAIL',
   'TRANSFER',
+  'SUBFLOW',
   'END',
 ]);
 

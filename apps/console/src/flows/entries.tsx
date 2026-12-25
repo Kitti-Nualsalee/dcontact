@@ -102,7 +102,10 @@ export function EntriesPage({
   const waiting = (['CHAT', 'VOICE'] as const).filter(
     (family) =>
       state.entries.some((entry) => entryFamily(entry.kind) === family) &&
-      !flows.some((flow) => flow.family === family && flow.publishedVersion !== null),
+      !flows.some(
+        (flow) =>
+          flow.family === family && flow.kind !== 'SUBFLOW' && flow.publishedVersion !== null,
+      ),
   );
 
   const confirm = () => {
@@ -224,7 +227,11 @@ export function EntriesPage({
                           options={[
                             { id: NO_FLOW, label: t('entries.noFlow') },
                             ...flows
-                              .filter((flow) => flow.family === entryFamily(entry.kind))
+                              .filter(
+                                (flow) =>
+                                  flow.family === entryFamily(entry.kind) &&
+                                  flow.kind !== 'SUBFLOW',
+                              )
                               .map((flow) => ({
                                 id: flow.id,
                                 label:

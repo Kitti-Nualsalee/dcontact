@@ -6,7 +6,9 @@
 import {
   FLOW_LIMITS,
   PARTICIPANT_PROTOCOL,
+  activeFlow,
   compileFlow,
+  linkSubflows,
   simulateParticipant,
   startRun,
   step,
@@ -132,7 +134,40 @@ export interface SimSession {
 }
 
 export type SimStartResult =
-  { ok: true; session: SimSession } | { ok: false; reason: 'NOT_COMPILABLE' | 'SCHEDULE_MISSING' };
+  | { ok: true; session: SimSession }
+  | { ok: false; reason: 'NOT_COMPILABLE' | 'SCHEDULE_MISSING' | 'SUBFLOW_UNAVAILABLE' };
+
+/** #1372 6e loads the published version of a subflow, for the trial to run it as a call would */
+export type SimSubflowSource = (flowId: string) => Promise<FlowDocumentV1 | null>;
+
+/**
+ * #1372 6e the flow linked with the published subflows it calls, as a new run would take them. Null when a subflow
+ * is not published or does not fit the call; the server reports why on the step.
+ */
+export async function simLink(
+  document: FlowDocumentV1,
+  source: SimSubflowSource,
+): Promise<CompiledFlowV1 | null | undefined> {
+  const compiled = compileFlow(document);
+  if (!compiled.ok) return undefined;
+  if (!compiled.compiled.references.subflowIds?.length) return compiled.compiled;
+  const linked = await linkSubflows(
+    // the flow being edited has no id here; a subflow calling it back is refused when it is saved
+    '00000000-0000-4000-8000-000000000000',
+    compiled.compiled,
+    async (flowId) => {
+      const published = await source(flowId).catch(() => null);
+      const result = published ? compileFlow(published) : null;
+      return result?.ok ? { versionId: flowId, compiled: result.compiled } : null;
+    },
+  );
+  return linked.ok ? linked.compiled : null;
+}
+
+/** #1372 6e the flow whose step the run is on: the one tried, or a subflow it called */
+function current(session: Pick<SimSession, 'compiled'>, run: FlowRunState): CompiledFlowV1 {
+  return activeFlow(session.compiled, run) ?? session.compiled;
+}
 
 /** queues the flow asks the status of; the tester sets a status for each */
 export function queueStatusQueues(document: FlowDocumentV1): string[] {
@@ -199,7 +234,8 @@ function apply(
             session.run.wait?.kind === 'PARTICIPANT'
               ? session.run.wait.nodeId
               : result.run.wait?.nodeId;
-          const node = nodeId ? session.compiled.nodes[nodeId] : undefined;
+          const run = session.run.wait?.kind === 'PARTICIPANT' ? session.run : result.run;
+          const node = nodeId ? current(session, run).nodes[nodeId] : undefined;
           return node?.type === 'BOT'
             ? botName((node.config as { participantId: string }).participantId)
             : null;
@@ -250,7 +286,7 @@ function apply(
         ...(effect.fallbackQueueId ? { fallbackQueueId: effect.fallbackQueueId } : {}),
         ...(effect.waiting ? { waiting: effect.waiting } : {}),
         ...(result.run.wait?.kind === 'ENQUEUE' &&
-        session.compiled.nodes[result.run.wait.nodeId]?.next.overflow
+        current(session, result.run).nodes[result.run.wait.nodeId]?.next.overflow
           ? { overflow: true }
           : {}),
       });
@@ -361,9 +397,13 @@ export function simStart(
   settings: SimSettings,
   schedules: readonly (EngineSchedule & { id: string })[],
   firstMessage?: string,
+  /** #1372 6e from `simLink`: null when a subflow it calls cannot be run */
+  linked?: CompiledFlowV1 | null,
 ): SimStartResult {
-  const compiled = compileFlow(document);
-  if (!compiled.ok) return { ok: false, reason: 'NOT_COMPILABLE' };
+  if (linked === null) return { ok: false, reason: 'SUBFLOW_UNAVAILABLE' };
+  const plain = compileFlow(document);
+  if (!plain.ok) return { ok: false, reason: 'NOT_COMPILABLE' };
+  const compiled = { compiled: linked ?? plain.compiled };
   const map = scheduleMap(compiled.compiled, schedules);
   if (!map) return { ok: false, reason: 'SCHEDULE_MISSING' };
   const triggerPort = edgesFromTrigger(document);
@@ -485,7 +525,7 @@ export function simCallAnswer(
 function playing(session: SimSession): { token: string; keys: boolean } | null {
   const wait = session.run.wait;
   if (wait?.kind !== 'PLAYBACK' && !(wait?.kind === 'INPUT' && wait.prompting)) return null;
-  const node = session.compiled.nodes[wait.nodeId];
+  const node = current(session, session.run).nodes[wait.nodeId];
   const interruptible = (node?.config as { interruptible?: boolean } | undefined)?.interruptible;
   return {
     token: wait.token,
@@ -644,7 +684,8 @@ export function simQueueWaitEnd(session: SimSession, end: 'taken' | 'overflow'):
 export function simCallbackWait(session: SimSession): { queueId: string } | null {
   const wait = session.run.wait;
   if (wait?.kind !== 'CALLBACK') return null;
-  const config = session.compiled.nodes[wait.nodeId]?.config as { queueId?: string } | undefined;
+  const config = current(session, session.run).nodes[wait.nodeId]?.config as
+    { queueId?: string } | undefined;
   return { queueId: config?.queueId ?? '' };
 }
 
@@ -673,7 +714,7 @@ export function simCallbackEnd(session: SimSession, booked: boolean): SimSession
 export function simVoicemailWait(session: SimSession): { queueId: string; maxSec: number } | null {
   const wait = session.run.wait;
   if (wait?.kind !== 'VOICEMAIL') return null;
-  const config = session.compiled.nodes[wait.nodeId]?.config as
+  const config = current(session, session.run).nodes[wait.nodeId]?.config as
     { queueId?: string; maxSec?: number } | undefined;
   return { queueId: config?.queueId ?? '', maxSec: config?.maxSec ?? 0 };
 }
@@ -703,7 +744,7 @@ export function simVoicemailEnd(session: SimSession, kept: boolean): SimSession 
 export function simTransferWait(session: SimSession): { number: string; ringSec: number } | null {
   const wait = session.run.wait;
   if (wait?.kind !== 'TRANSFER') return null;
-  const config = session.compiled.nodes[wait.nodeId]?.config as
+  const config = current(session, session.run).nodes[wait.nodeId]?.config as
     { number?: string; ringSec?: number } | undefined;
   return { number: config?.number ?? '', ringSec: config?.ringSec ?? 0 };
 }
@@ -749,7 +790,8 @@ function trailOf(
   const taken = new Set<string>();
   if (trigger.portId) taken.add(`${trigger.nodeId}:${trigger.portId}`);
   for (const entry of trace) {
-    if (entry.type === 'EVENT') continue;
+    // #1372 6e steps inside a subflow are not on this canvas: its SUBFLOW step stands for them
+    if (entry.type === 'EVENT' || entry.flowId) continue;
     visited.add(entry.nodeId);
     if (entry.port) taken.add(`${entry.nodeId}:${entry.port}`);
   }
@@ -775,7 +817,7 @@ export function simTrail(session: SimSession | null): FlowTrail {
   return trailOf(
     session.trigger,
     session.run.trace,
-    session.run.outcome ? null : session.run.nodeId,
+    session.run.outcome ? null : (session.run.frames?.[0]?.nodeId ?? session.run.nodeId),
   );
 }
 
@@ -783,7 +825,8 @@ export function simTrail(session: SimSession | null): FlowTrail {
 export function simVariables(
   session: SimSession,
 ): { key: string; label?: string; value: string; sensitive: boolean }[] {
-  return Object.values(session.compiled.variables).map((declaration) => {
+  // #1372 6e inside a subflow only its own variables exist
+  return Object.values(current(session, session.run).variables).map((declaration) => {
     const raw = session.run.vars[declaration.key];
     return {
       key: declaration.key,
@@ -792,4 +835,9 @@ export function simVariables(
       sensitive: declaration.sensitive === true,
     };
   });
+}
+
+/** #1372 6e the subflow (lowercase id) the run is in now, if any */
+export function simSubflowId(session: SimSession): string | null {
+  return session.run.outcome ? null : (session.run.frames?.at(-1)?.flowId ?? null);
 }

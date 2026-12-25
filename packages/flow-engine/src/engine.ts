@@ -12,7 +12,7 @@
 import type { ExpressionDocument } from '@d-contact/cxa-contracts';
 import { DcExprEvaluator } from '@d-contact/expression';
 import { isWithinBusinessHours, type BusinessHoursSchedule } from './business-hours.js';
-import type { CompiledFlowNode, CompiledFlowV1 } from './compile.js';
+import type { CompiledFlowNode, CompiledFlowV1, LinkedSubflow } from './compile.js';
 import {
   FLOW_LIMITS,
   type DtmfKey,
@@ -145,7 +145,9 @@ export type FlowFailureReason =
   | 'CUSTOMER_UNAVAILABLE'
   | 'TEXT_EMPTY'
   | 'AUDIO_EMPTY'
-  | 'PLAYBACK_FAILED';
+  | 'PLAYBACK_FAILED'
+  /** #1372 6e a SUBFLOW node without its subflow linked, or a run whose subflow version is gone */
+  | 'SUBFLOW_UNAVAILABLE';
 
 /** what a participant handing the work over said about it; shown to the agent who takes it */
 export interface FlowHandoff {
@@ -162,6 +164,16 @@ export interface FlowTraceEntry {
   readonly note?: string;
   /** customer answer or assigned value; `[MASKED]` when sensitive */
   readonly value?: FlowScalar;
+  /** #1372 6e the subflow (lowercase flow id) the node belongs to; absent for the flow itself */
+  readonly flowId?: string;
+}
+
+/** #1372 6e a SUBFLOW node the run is inside of, with the variables of the flow that called it */
+export interface FlowFrame {
+  readonly nodeId: string;
+  /** lowercase id of the subflow running */
+  readonly flowId: string;
+  readonly vars: Readonly<Record<string, FlowScalar>>;
 }
 
 export interface FlowRunState {
@@ -182,6 +194,10 @@ export interface FlowRunState {
   readonly traceDropped: number;
   /** BOT: the last hand-over summary; absent in runs stored before round 4 */
   readonly handoff?: FlowHandoff | null;
+  /** #1372 6e the subflows the run is inside of, outermost first; `vars` are those of the innermost */
+  readonly frames?: readonly FlowFrame[];
+  /** #1372 6e lowercase subflow id → the version this run runs, kept from its start */
+  readonly pins?: Readonly<Record<string, string>>;
 }
 
 export interface QueueStatusSnapshot {
@@ -394,6 +410,7 @@ export interface StartRunInput {
 }
 
 type CollectConfig = Extract<FlowStepNode, { type: 'COLLECT' }>['config'];
+type SubflowConfig = Extract<FlowStepNode, { type: 'SUBFLOW' }>['config'];
 type BotConfig = Extract<FlowStepNode, { type: 'BOT' }>['config'];
 type ApiConfig = Extract<FlowStepNode, { type: 'API' }>['config'];
 
@@ -426,9 +443,11 @@ class Execution {
   readonly run: Mutable<FlowRunState>;
   readonly effects: FlowEffect[] = [];
   private callSteps = 0;
+  /** #1372 6e the flow whose nodes run now: the linked flow, or the subflow the run is inside of */
+  compiled: CompiledFlowV1;
 
   constructor(
-    readonly compiled: CompiledFlowV1,
+    readonly root: CompiledFlowV1,
     run: FlowRunState,
     readonly env: FlowEnvironment,
   ) {
@@ -438,6 +457,8 @@ class Execution {
       vars: { ...run.vars },
       trace: [...run.trace],
     };
+    // step() refuses a run whose subflow is not linked before getting here
+    this.compiled = activeFlow(root, run) ?? root;
   }
 
   private get at(): string {
@@ -448,9 +469,10 @@ class Execution {
     return `w${this.run.seq}.${this.run.steps}`;
   }
 
-  trace(entry: Omit<FlowTraceEntry, 'at'>): void {
+  trace(entry: Omit<FlowTraceEntry, 'at' | 'flowId'>): void {
     const trace = this.run.trace as FlowTraceEntry[];
-    trace.push({ at: this.at, ...entry });
+    const frame = this.run.frames?.at(-1);
+    trace.push({ at: this.at, ...entry, ...(frame ? { flowId: frame.flowId } : {}) });
     if (trace.length > FLOW_LIMITS.traceEntries) {
       trace.splice(0, trace.length - FLOW_LIMITS.traceEntries);
       this.run.traceDropped += 1;
@@ -648,7 +670,7 @@ class Execution {
     if (wait?.kind === 'PLAYBACK') {
       const node = this.compiled.nodes[wait.nodeId];
       // the call ends here whether or not the goodbye was heard
-      if (node?.type === 'END') return this.end(wait.nodeId);
+      if (node?.type === 'END') return this.continueFrom(wait.nodeId, () => this.end(wait.nodeId));
       this.continueFrom(wait.nodeId, () => {
         if (!node) throw new NodeFailure('NODE_MISSING');
         if (!ok) throw new NodeFailure('PLAYBACK_FAILED');
@@ -973,10 +995,53 @@ class Execution {
     return null;
   }
 
-  end(nodeId: string): void {
+  /** The flow reached an END: the work is over, or a subflow returns to the flow that called it. */
+  end(nodeId: string): string | undefined {
+    if (this.run.frames?.length) return this.leaveSubflow(nodeId);
     this.effects.push({ type: 'close', reason: 'FLOW_ENDED' });
     this.trace({ nodeId, type: 'END' });
     this.finish('ENDED', { kind: 'ENDED', nodeId });
+    return undefined;
+  }
+
+  /** #1372 6e starts the subflow of a SUBFLOW node with the inputs it names; nothing else of this flow crosses. */
+  private enterSubflow(node: CompiledFlowNode): string {
+    const config = node.config as SubflowConfig;
+    const linked = this.compiled.subflows?.[node.nodeId];
+    const frames = this.run.frames ?? [];
+    if (!linked || frames.length >= FLOW_LIMITS.subflowDepth)
+      throw new NodeFailure('SUBFLOW_UNAVAILABLE');
+    const child = linked.compiled;
+    const vars: Record<string, FlowScalar> = {};
+    for (const declaration of Object.values(child.variables))
+      vars[declaration.key] = declaration.defaultValue ?? null;
+    for (const input of config.inputs ?? []) vars[input.key] = this.resolve(input.source);
+    if (utf8Length(JSON.stringify(vars)) > FLOW_LIMITS.variablesBytes)
+      throw new NodeFailure('VARIABLES_TOO_LARGE');
+    this.trace({ nodeId: node.nodeId, type: node.type, note: 'enter' });
+    this.run.frames = [
+      ...frames,
+      { nodeId: node.nodeId, flowId: linked.flowId, vars: this.run.vars },
+    ];
+    this.run.vars = vars;
+    this.compiled = child;
+    return child.entryNodeId;
+  }
+
+  /** #1372 6e back in the calling flow: its variables again, with the outputs the SUBFLOW node names. */
+  private leaveSubflow(nodeId: string): string {
+    this.trace({ nodeId, type: 'END', note: 'return' });
+    const frames = [...this.run.frames!];
+    const frame = frames.pop()!;
+    const outputs = this.run.vars;
+    this.run.frames = frames;
+    this.run.vars = { ...frame.vars };
+    this.compiled = activeFlow(this.root, this.run) ?? this.root;
+    const caller = this.compiled.nodes[frame.nodeId];
+    if (caller?.type !== 'SUBFLOW') throw new NodeFailure('NODE_MISSING');
+    for (const output of (caller.config as SubflowConfig).outputs ?? [])
+      this.assign(output.var, outputs[output.key] ?? null);
+    return this.take(caller, 'done');
   }
 
   private queueWaiting(waiting: VoiceQueueWaiting) {
@@ -1155,6 +1220,8 @@ class Execution {
         });
         return undefined;
       }
+      case 'SUBFLOW':
+        return this.enterSubflow(node);
       case 'END': {
         const config = node.config as Extract<FlowStepNode, { type: 'END' }>['config'];
         const goodbye = localizeAudio(config.audio, this.run.language);
@@ -1164,8 +1231,7 @@ class Execution {
         }
         const text = this.render(config.text);
         if (text) this.effects.push({ type: 'message', text });
-        this.end(nodeId);
-        return undefined;
+        return this.end(nodeId);
       }
     }
   }
@@ -1238,7 +1304,7 @@ class Execution {
         : {}),
       // #1372 6b with overflow connected the closing message plays only if the call cannot go back to its flow
       ...(config.waiting ? { waiting: this.queueWaiting(config.waiting) } : {}),
-      attached: attachedData(this.compiled, this.run),
+      attached: attachedData(this.root, this.run),
     });
     return undefined;
   }
@@ -1273,29 +1339,95 @@ function compare(left: number, operator: QueueComparison, right: number): boolea
 /** Data copied to the work item when the flow hands it over (ADR-042 §9). */
 export function attachedData(
   compiled: CompiledFlowV1,
-  run: Pick<FlowRunState, 'vars' | 'handoff'>,
+  run: Pick<FlowRunState, 'vars' | 'handoff' | 'frames'>,
 ): FlowAttachedData {
-  const variables: { key: string; label: string; value: FlowScalar }[] = [];
+  const shown = new Map<string, { key: string; label: string; value: FlowScalar }>();
   const reportable: Record<string, FlowScalar> = {};
-  for (const declaration of Object.values(compiled.variables)) {
-    if (declaration.sensitive) continue;
-    const value = run.vars[declaration.key] ?? null;
-    if (declaration.showToAgent && value !== null)
-      variables.push({ key: declaration.key, label: declaration.label ?? declaration.key, value });
-    if (declaration.reportable) reportable[declaration.key] = value;
+  // #1372 6e inside a subflow the Agent sees what the flow and each subflow on the way show; reports count by the
+  // flow's own variables only
+  scopes(compiled, run).forEach(({ flow, vars }, depth) => {
+    for (const declaration of Object.values(flow.variables)) {
+      if (declaration.sensitive) continue;
+      const value = vars[declaration.key] ?? null;
+      if (declaration.showToAgent && value !== null)
+        shown.set(declaration.key, {
+          key: declaration.key,
+          label: declaration.label ?? declaration.key,
+          value,
+        });
+      if (declaration.reportable && depth === 0) reportable[declaration.key] = value;
+    }
+  });
+  return {
+    variables: [...shown.values()],
+    reportable,
+    ...(run.handoff ? { handoff: run.handoff } : {}),
+  };
+}
+
+/** #1372 6e the flow given and each subflow the run is inside of, with its variables; stops at one not linked. */
+function scopes(
+  root: CompiledFlowV1,
+  run: Pick<FlowRunState, 'vars' | 'frames'>,
+): { flow: CompiledFlowV1; vars: Readonly<Record<string, FlowScalar>> }[] {
+  const frames = run.frames ?? [];
+  const list: { flow: CompiledFlowV1; vars: Readonly<Record<string, FlowScalar>> }[] = [];
+  let flow: CompiledFlowV1 | undefined = root;
+  for (let depth = 0; flow; depth += 1) {
+    list.push({ flow, vars: frames[depth]?.vars ?? run.vars });
+    const frame: FlowFrame | undefined = frames[depth];
+    if (!frame) break;
+    const linked: LinkedSubflow | undefined = flow.subflows?.[frame.nodeId];
+    flow = linked?.flowId === frame.flowId ? linked.compiled : undefined;
   }
-  return { variables, reportable, ...(run.handoff ? { handoff: run.handoff } : {}) };
+  return list;
+}
+
+/**
+ * #1372 6e the flow whose nodes run now: `root` itself, or the subflow the run is inside of. Null when the run is
+ * inside a subflow `root` was not linked with.
+ */
+export function activeFlow(
+  root: CompiledFlowV1,
+  run: Pick<FlowRunState, 'frames'>,
+): CompiledFlowV1 | null {
+  let flow = root;
+  for (const frame of run.frames ?? []) {
+    const linked = flow.subflows?.[frame.nodeId];
+    if (!linked || linked.flowId !== frame.flowId) return null;
+    flow = linked.compiled;
+  }
+  return flow;
+}
+
+/** #1372 6e the run once it has ended: every sensitive value masked, in the flow and in each subflow it was in. */
+export function maskRun<T extends Pick<FlowRunState, 'vars' | 'frames'>>(
+  compiled: CompiledFlowV1,
+  run: T,
+): T {
+  const all = scopes(compiled, run);
+  // a run inside a subflow `compiled` was not linked with: which values are sensitive is not known, so none are kept
+  if (all.length !== (run.frames?.length ?? 0) + 1)
+    return { ...run, vars: {}, ...(run.frames ? { frames: [] } : {}) };
+  const mask = (flow: CompiledFlowV1, vars: Readonly<Record<string, FlowScalar>>) => {
+    const masked: Record<string, FlowScalar> = { ...vars };
+    for (const { key, sensitive } of Object.values(flow.variables))
+      if (sensitive && masked[key] !== null && masked[key] !== undefined) masked[key] = MASKED;
+    return masked;
+  };
+  const frames = run.frames?.map((frame, depth) => ({
+    ...frame,
+    vars: mask(all[depth]!.flow, frame.vars),
+  }));
+  return { ...run, vars: mask(all.at(-1)!.flow, run.vars), ...(frames ? { frames } : {}) };
 }
 
 /** The variables to keep once a run has ended: what the customer gave in confidence is no longer needed. */
 export function maskSensitive(
   compiled: CompiledFlowV1,
-  run: Pick<FlowRunState, 'vars'>,
+  run: Pick<FlowRunState, 'vars' | 'frames'>,
 ): Record<string, FlowScalar> {
-  const vars: Record<string, FlowScalar> = { ...run.vars };
-  for (const { key, sensitive } of Object.values(compiled.variables))
-    if (sensitive && vars[key] !== null && vars[key] !== undefined) vars[key] = MASKED;
-  return vars;
+  return { ...maskRun(compiled, run).vars };
 }
 
 /** When the host must deliver a `timer` event for this run, if any. */
@@ -1331,10 +1463,27 @@ export function startRun(
     trace: [],
     traceDropped: 0,
     handoff: null,
+    // a flow that calls subflows always records what it started with, even nothing when they could not be linked
+    ...(compiled.subflows || compiled.references.subflowIds?.length
+      ? { pins: subflowPins(compiled) }
+      : {}),
   };
   const execution = new Execution(compiled, initial, env);
   execution.advance(compiled.entryNodeId);
   return { run: execution.run, effects: execution.effects, ignored: false };
+}
+
+/** #1372 6e the version of each subflow a linked flow calls, at any depth */
+function subflowPins(root: CompiledFlowV1): Record<string, string> {
+  const pins: Record<string, string> = {};
+  const walk = (flow: CompiledFlowV1) => {
+    for (const linked of Object.values(flow.subflows ?? {})) {
+      pins[linked.flowId] = linked.versionId;
+      walk(linked.compiled);
+    }
+  };
+  walk(root);
+  return pins;
 }
 
 function matchOption(
@@ -1361,16 +1510,33 @@ function ignored(run: FlowRunState): FlowStepResult {
 }
 
 export function step(
-  compiled: CompiledFlowV1,
+  root: CompiledFlowV1,
   run: FlowRunState,
   event: FlowEvent,
   env: FlowEnvironment,
 ): FlowStepResult {
   if (isTerminal(run)) return ignored(run);
   const wait = run.wait;
+  // #1372 6e node ids of a wait are those of the flow running now, maybe a subflow
+  const compiled = activeFlow(root, run);
+  if (!compiled) {
+    const execution = new Execution(root, run, env);
+    execution.run.seq += 1;
+    execution.trace({
+      nodeId: run.nodeId ?? root.entryNodeId,
+      type: 'EVENT',
+      note: 'failed:SUBFLOW_UNAVAILABLE',
+    });
+    execution.finish('FAILED', {
+      kind: 'FAILED',
+      nodeId: run.nodeId,
+      reason: 'SUBFLOW_UNAVAILABLE',
+    });
+    return { run: execution.run, effects: [], ignored: false };
+  }
 
   if (event.type === 'abandon') {
-    const execution = new Execution(compiled, run, env);
+    const execution = new Execution(root, run, env);
     execution.run.seq += 1;
     execution.trace({
       nodeId: run.nodeId ?? compiled.entryNodeId,
@@ -1386,7 +1552,7 @@ export function step(
   if (event.type === 'timer') {
     if (!wait || !('expiresAt' in wait) || wait.token !== event.token) return ignored(run);
     if (env.now.getTime() < new Date(wait.expiresAt).getTime()) return ignored(run);
-    const execution = new Execution(compiled, run, env);
+    const execution = new Execution(root, run, env);
     execution.run.seq += 1;
     if (wait.kind === 'PARTICIPANT') {
       execution.guarded(wait.nodeId, () => execution.botTimeout());
@@ -1425,7 +1591,7 @@ export function step(
   if (event.type === 'playback.result') {
     const prompting = wait?.kind === 'PLAYBACK' || (wait?.kind === 'INPUT' && wait.prompting);
     if (!prompting || wait.token !== event.token) return ignored(run);
-    const execution = new Execution(compiled, run, env);
+    const execution = new Execution(root, run, env);
     execution.run.seq += 1;
     execution.playbackEnded(event.ok);
     return { run: execution.run, effects: execution.effects, ignored: false };
@@ -1433,7 +1599,7 @@ export function step(
 
   if (event.type === 'digit') {
     if (compiled.family !== 'VOICE' || event.inputId === run.lastInputId) return ignored(run);
-    const execution = new Execution(compiled, run, env);
+    const execution = new Execution(root, run, env);
     execution.run.seq += 1;
     execution.run.lastInputId = event.inputId;
     if (!execution.digit(event.digit)) return ignored(run);
@@ -1442,7 +1608,7 @@ export function step(
 
   if (event.type === 'queue.overflow' || event.type === 'queue.taken') {
     if (wait?.kind !== 'QUEUED' || wait.token !== event.token) return ignored(run);
-    const execution = new Execution(compiled, run, env);
+    const execution = new Execution(root, run, env);
     execution.run.seq += 1;
     const node = compiled.nodes[wait.nodeId]!;
     if (event.type === 'queue.taken') {
@@ -1462,7 +1628,7 @@ export function step(
 
   if (event.type === 'voicemail.result') {
     if (wait?.kind !== 'VOICEMAIL' || wait.token !== event.token) return ignored(run);
-    const execution = new Execution(compiled, run, env);
+    const execution = new Execution(root, run, env);
     execution.run.seq += 1;
     const node = compiled.nodes[wait.nodeId]!;
     const reason = event.ok ? '' : `:${String(event.reason ?? 'FAILED').slice(0, 40)}`;
@@ -1479,7 +1645,7 @@ export function step(
 
   if (event.type === 'transfer.result') {
     if (wait?.kind !== 'TRANSFER' || wait.token !== event.token) return ignored(run);
-    const execution = new Execution(compiled, run, env);
+    const execution = new Execution(root, run, env);
     execution.run.seq += 1;
     const node = compiled.nodes[wait.nodeId]!;
     if (event.ok) {
@@ -1501,7 +1667,7 @@ export function step(
 
   if (event.type === 'callback.result') {
     if (wait?.kind !== 'CALLBACK' || wait.token !== event.token) return ignored(run);
-    const execution = new Execution(compiled, run, env);
+    const execution = new Execution(root, run, env);
     execution.run.seq += 1;
     const node = compiled.nodes[wait.nodeId]!;
     const reason = event.ok ? '' : `:${String(event.reason ?? 'FAILED').slice(0, 40)}`;
@@ -1518,7 +1684,7 @@ export function step(
 
   if (event.type === 'enqueue.result') {
     if (wait?.kind !== 'ENQUEUE' || wait.token !== event.token) return ignored(run);
-    const execution = new Execution(compiled, run, env);
+    const execution = new Execution(root, run, env);
     execution.run.seq += 1;
     const node = compiled.nodes[wait.nodeId]!;
     if (event.ok) {
@@ -1546,7 +1712,7 @@ export function step(
     if (wait?.kind !== 'PARTICIPANT' || wait.phase !== 'PARTICIPANT' || wait.token !== event.token)
       return ignored(run);
     if (event.type === 'participant.reply' && event.reply.turn !== wait.turn) return ignored(run);
-    const execution = new Execution(compiled, run, env);
+    const execution = new Execution(root, run, env);
     execution.run.seq += 1;
     execution.guarded(wait.nodeId, () =>
       event.type === 'participant.reply'
@@ -1558,7 +1724,7 @@ export function step(
 
   if (event.type === 'http.result') {
     if (wait?.kind !== 'CALL' || wait.token !== event.token) return ignored(run);
-    const execution = new Execution(compiled, run, env);
+    const execution = new Execution(root, run, env);
     execution.run.seq += 1;
     execution.callResult(event);
     return { run: execution.run, effects: execution.effects, ignored: false };
@@ -1568,7 +1734,7 @@ export function step(
   if (wait?.kind === 'PARTICIPANT' && event.inputId !== run.lastInputId) {
     const text = event.text.normalize('NFC').trim();
     if (!text) return ignored(run);
-    const execution = new Execution(compiled, run, env);
+    const execution = new Execution(root, run, env);
     execution.run.seq += 1;
     execution.run.lastInputId = event.inputId;
     execution.guarded(wait.nodeId, () =>
@@ -1578,7 +1744,7 @@ export function step(
   }
   if (wait?.kind !== 'INPUT' || event.inputId === run.lastInputId) return ignored(run);
   const node = compiled.nodes[wait.nodeId];
-  const execution = new Execution(compiled, run, env);
+  const execution = new Execution(root, run, env);
   execution.run.seq += 1;
   execution.run.lastInputId = event.inputId;
   if (!node || node.type !== 'COLLECT') {

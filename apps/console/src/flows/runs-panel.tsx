@@ -575,6 +575,18 @@ export function RunsPanel({
         <ol className="flow-sim-path">
           <li>{goToButton(document.trigger.nodeId, <span>{t('node.TRIGGER')}</span>)}</li>
           {steps.map((entry, index) => {
+            if (entry.flowId) {
+              // #1372 6e a step of a subflow: its steps are not on this canvas, so one line stands for them all
+              if (steps[index - 1]?.flowId === entry.flowId) return null;
+              const name =
+                run.subflows?.find((subflow) => subflow.id === entry.flowId)?.name ??
+                t('sim.subflowUnnamed');
+              return (
+                <li key={index}>
+                  <span className="flows-muted">{t('sim.subflowStep', { name })}</span>
+                </li>
+              );
+            }
             const node = findNode(document, entry.nodeId);
             const port = node && entry.port ? portLabel(t, node, entry.port, language) : null;
             const note = eventText(t, entry);
